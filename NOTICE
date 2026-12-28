@@ -1,0 +1,20 @@
+Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
+
+pcie-usb-open-driver is licensed under GPL-2.0-only, see LICENSE.
+
+It works with the following software, none of which is included:
+
+* tinygrad/asm2464pd-firmware, https://github.com/tinygrad/asm2464pd-firmware, commit
+  2315eb104397b43255059c4e80aba60ef21984b9. It has no license. The interface between this driver and that firmware was read in
+  its source:
+  - USB IDs and product string; the control requests 0xE4 and 0xE5 (memory of the chip), 0xF0 (PCIe packets, single and
+    streamed), 0xF2 (bulk transfers) and 0xF3 (slot power), with their fields and answers
+  - the bulk endpoints 0x02 and 0x81
+  - the addresses that the device sees, and where the host reads the same memory: the buffer (0x200000, 0xF000), a page for
+    status words (0x820000, 0xA000) and the completion page (0x822000, 0xB800), where a word at 0x82200C or an NVMe
+    completion ends a bulk read
+  - the registers 0xB450 (state of the link) and 0xC450 (bulk transfer active), which the driver only reads
+* tinygrad, https://github.com/tinygrad/tinygrad, MIT, Copyright (c) 2024, the tiny corp. Reference for bus numbers,
+  bridge windows and the use of the dock's buffer.
+* Linux drivers/dma/dw-edma, GPL-2.0. Reference for the registers of the DesignWare eDMA and the order in which they are set.
+* libusb 1.0, https://libusb.info, LGPL-2.1-or-later, linked dynamically.
