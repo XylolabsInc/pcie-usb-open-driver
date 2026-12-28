@@ -23,9 +23,17 @@ accelerator and move data in bulk. It needs no Thunderbolt, USB4 or kernel drive
 The operating system doesn't see a PCIe device, so its own GPU or NVMe drivers won't attach. You write the device's
 driver on top of this library, in C or Python.
 
-## Try it without hardware
+## Quickstart with agents
 
-The repository has a software model of a dock with a device in it. On Debian or Ubuntu:
+Give your coding agent this prompt:
+
+```text
+Set up https://github.com/XylolabsInc/pcie-usb-open-driver by following its docs/agent-quickstart.md
+```
+
+## Slowstart for humans
+
+You can start without a dock: the repository has a software model of one, with a device in it. On Debian or Ubuntu:
 
 ```sh
 sudo apt install -y build-essential git pkg-config python3 libusb-1.0-0-dev
@@ -34,6 +42,16 @@ cd pcie-usb-open-driver
 make -C driver
 driver/examples/config_space.py --emulator
 driver/examples/nvme_identify.py --emulator
+```
+
+The last command reads the modeled NVMe drive:
+
+```text
+model     Modeled NVMe controller
+serial    MODEL-0001
+firmware  1.0
+capacity  1000000000000 bytes
+namespaces 1
 ```
 
 On macOS, `brew install libusb pkgconf python` replaces the first line. `driver/ci/test.sh` runs all tests.
