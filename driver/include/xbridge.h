@@ -67,8 +67,7 @@ int xb_pcie_find(xb *, unsigned *endpoint_bus);
  * can't be restored, they stay off. */
 int xb_pcie_bars(xb *, unsigned bus, xb_bar bars[6]);
 /* Give the memory BARs addresses from memory and prefetch upward and turn memory decoding on, bus mastering off.
- * I/O BARs get no address: the dock's bridges pass no I/O cycles on.  BARs in the memory window and I/O BARs
- * have been tested on the software model only. */
+ * I/O BARs get no address: the dock's bridges pass no I/O cycles on. */
 int xb_pcie_assign(xb *, unsigned bus, xb_bar bars[6], uint64_t memory, uint64_t prefetch);
 /* Let the device send its own reads and writes.  All it can reach is the memory of the dock, not that of the host. */
 int xb_pcie_master(xb *, unsigned bus, int on);

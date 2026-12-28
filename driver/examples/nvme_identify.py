@@ -4,7 +4,7 @@
 """Ask an NVMe controller for its identify data, with its queues and the answer in the memory of the dock.
 
 Resets the controller and turns it off again at the end.  Identify is the only command it gets; nothing is read from or
-written to the disk.  It has run on the software model only."""
+written to the disk."""
 import time
 
 from common import connect, parser
