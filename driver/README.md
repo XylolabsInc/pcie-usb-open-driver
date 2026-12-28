@@ -82,8 +82,7 @@ From device to host:
 3. The host collects them with `xb_sram_read_finish`.
 
 The device needs `xb_pcie_master(b, bus, 1)` for this. Turn it off again when you are done. How you start a copy depends
-on the device; for a DesignWare eDMA, `xb_dma_configure` and `xb_dma_copy` do all of it. That part has only run
-with the software model.
+on the device; for a DesignWare eDMA, `xb_dma_configure` and `xb_dma_copy` do all of it.
 
 Without a DMA engine that can write the last word, `xb_xdata_read` at `0xF000` still reads the first 4 KiB of the buffer,
 slowly. The NVMe example does this.
