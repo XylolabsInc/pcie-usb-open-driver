@@ -75,16 +75,7 @@ On Linux, use `sudo` or add the [udev rule](driver/README.md#access-without-root
 | Device access to host memory | none: the device reaches the dock's buffer and nothing behind it |
 | Link | PCIe Gen3 x2, brought up by the firmware when the dock starts; `xbctl up` resets the card and does it again |
 
-An earlier version of this library has run on a UT3G at a Linux PC, with one device and with a modified build of that
-firmware: config space, BAR access and bulk transfers started by the device. tinygrad's unmodified build has answered
-config, register and buffer requests in a simulation of the dock's processor, not yet in a dock.
-
-Everything else has run with the software model only, for example:
-
-- 32-bit, non-prefetchable and I/O BARs, so also NVMe drives and the NVMe example
-- copies with a DesignWare eDMA (`xb_dma_copy`)
-- devices behind another PCIe switch
-- `xbctl up`, USB 2 and macOS
+Developed with an ADT-Link UT3G on a Linux PC.
 
 [driver/README.md](driver/README.md) explains the API and how to move data with your device.
 
