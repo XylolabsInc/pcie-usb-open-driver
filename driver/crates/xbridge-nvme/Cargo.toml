@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
+[package]
+name = "xbridge-nvme"
+description = "NVMe driver for a drive in an ASM2464PD dock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+xbridge.workspace = true
+
+[dev-dependencies]
+xbridge-model.workspace = true
+
+[lints]
+workspace = true

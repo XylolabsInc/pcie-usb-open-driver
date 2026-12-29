@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
+[package]
+name = "xbridge-compare"
+description = "The software model as a C library, for compare.py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+doc = false
+
+[dependencies]
+libc.workspace = true
+xbridge.workspace = true
+xbridge-model.workspace = true
+
+[lints]
+workspace = true

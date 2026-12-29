@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
+[package]
+name = "xbridge"
+description = "PCIe devices in an ASM2464PD dock over USB 3, from user space"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["usb"]
+# Without it the library opens no dock and has no dependencies.
+usb = ["dep:libc", "dep:nusb"]
+
+[dependencies]
+libc = { workspace = true, optional = true }
+nusb = { workspace = true, optional = true }
+
+[lints]
+workspace = true
