@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
+[workspace]
+resolver = "3"
+members = ["driver/crates/*", "driver/compare"]
+default-members = ["driver/crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-2.0-only"
+repository = "https://github.com/XylolabsInc/pcie-usb-open-driver"
+publish = false
+
+[workspace.dependencies]
+xbridge = { path = "driver/crates/xbridge", default-features = false }
+xbridge-model = { path = "driver/crates/xbridge-model" }
+xbridge-nvme = { path = "driver/crates/xbridge-nvme" }
+lexopt = "0.3.2"
+libc = "0.2.192"
+nusb = "0.2.11"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[profile.release]
+debug = "line-tables-only"

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
+max_width = 120
+use_small_heuristics = "Max"

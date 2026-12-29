@@ -2,7 +2,7 @@ Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 
 pcie-usb-open-driver is licensed under GPL-2.0-only, see LICENSE.
 
-It works with the following software, none of which is included:
+It works with the following software, none of which is in this repository:
 
 * tinygrad/asm2464pd-firmware, https://github.com/tinygrad/asm2464pd-firmware, commit
   2315eb104397b43255059c4e80aba60ef21984b9. It has no license. The interface between this driver and that firmware was read in
@@ -13,8 +13,11 @@ It works with the following software, none of which is included:
   - the addresses that the device sees, and where the host reads the same memory: the buffer (0x200000, 0xF000), a page for
     status words (0x820000, 0xA000) and the completion page (0x822000, 0xB800), where a word at 0x82200C or an NVMe
     completion ends a bulk read
-  - the registers 0xB450 (state of the link) and 0xC450 (bulk transfer active), which the driver only reads
+  - the registers 0xB450 (state of the link) and 0xC450 (bulk transfer active), which the driver only reads, and 0x9094
+    (bulk endpoint to the host), which it writes once when it opens the dock
 * tinygrad, https://github.com/tinygrad/tinygrad, MIT, Copyright (c) 2024, the tiny corp. Reference for bus numbers,
   bridge windows and the use of the dock's buffer.
 * Linux drivers/dma/dw-edma, GPL-2.0. Reference for the registers of the DesignWare eDMA and the order in which they are set.
-* libusb 1.0, https://libusb.info, LGPL-2.1-or-later, linked dynamically.
+* nusb, https://github.com/kevinmehall/nusb, Apache-2.0 OR MIT, used under MIT. Copyright (c) the nusb contributors.
+* lexopt, https://github.com/blyxxyz/lexopt, MIT, and libc, https://github.com/rust-lang/libc, MIT OR Apache-2.0. Cargo.lock lists
+  the versions and what these crates need themselves.

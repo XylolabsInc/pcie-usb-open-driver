@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
+[package]
+name = "xbctl"
+description = "Look at an ASM2464PD dock and at the PCIe device behind it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "xbctl_cli"
+doc = false
+
+[[bin]]
+name = "xbctl"
+doc = false
+
+[features]
+default = ["usb"]
+usb = ["xbridge/usb"]
+
+[dependencies]
+lexopt.workspace = true
+xbridge.workspace = true
+xbridge-model.workspace = true
+
+[dev-dependencies]
+xbridge-nvme.workspace = true
+
+[lints]
+workspace = true

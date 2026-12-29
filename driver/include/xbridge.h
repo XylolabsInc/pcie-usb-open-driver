@@ -46,7 +46,7 @@ int xb_pcie_power(xb *, int on, int allow_reset);
  * the answer: -EPROTO if the device refuses, -EAGAIN if it is still starting.  Memory writes have no answer. */
 int xb_tlp(xb *, uint8_t type, uint64_t address, uint32_t *value, unsigned size);
 /* Streams of 4-byte packets.  An address that never answers can hang the dock: try xb_tlp on it first.  After an error
- * of a stream or bulk transfer the session refuses both. */
+ * of a stream or bulk transfer the session refuses both.  Reads need their size once more in host memory. */
 int xb_mem_read(xb *, uint64_t address, void *, size_t);
 int xb_mem_write(xb *, uint64_t address, const void *, size_t);
 int xb_cfg_read(xb *, unsigned bus, unsigned dev, unsigned fn, unsigned reg, unsigned size, uint32_t *);
@@ -67,7 +67,7 @@ int xb_pcie_find(xb *, unsigned *endpoint_bus);
  * can't be restored, they stay off. */
 int xb_pcie_bars(xb *, unsigned bus, xb_bar bars[6]);
 /* Give the memory BARs addresses from memory and prefetch upward and turn memory decoding on, bus mastering off.
- * I/O BARs get no address: the dock's bridges pass no I/O cycles on. */
+ * I/O BARs get no address: the dock's bridges pass no I/O cycles on.  After an error, bars is as before. */
 int xb_pcie_assign(xb *, unsigned bus, xb_bar bars[6], uint64_t memory, uint64_t prefetch);
 /* Let the device send its own reads and writes.  All it can reach is the memory of the dock, not that of the host. */
 int xb_pcie_master(xb *, unsigned bus, int on);
@@ -80,7 +80,9 @@ enum xb_trigger { XB_TRIGGER_DWORD = 0, XB_TRIGGER_NVME_PHASE = 1 };
 int xb_sram_write(xb *, unsigned offset, const void *, size_t);
 /* A bulk read has two parts: start arms it, then the device fills the buffer and writes a zero word to XB_CQ_BASE + 12,
  * which sends the data to the host, and finish collects it.  The time limit runs from finish on.  Every start needs its
- * finish, also after an error of the device.
+ * finish, also after an error of the device; until then every other bulk transfer and every xb_mem_read gets -EBUSY, and
+ * xb_mem_write is only for the registers that start the device.  A cookie is good for one finish, a second one gets
+ * -EINVAL.
  * After a failed bulk transfer the session returns -EIO for every other one. */
 int xb_sram_read_start(xb *, unsigned offset, void *, size_t, void **cookie);
 int xb_sram_read_finish(xb *, void *cookie, size_t);
