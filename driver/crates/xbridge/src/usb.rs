@@ -8,8 +8,12 @@ use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
+use std::pin::pin;
 use std::str::FromStr;
-use std::time::Duration;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake};
+use std::thread::{self, Thread};
+use std::time::{Duration, Instant};
 
 const VENDOR: u16 = 0x3801;
 const PRODUCT: u16 = 0x0001;
@@ -167,6 +171,30 @@ fn finish<D: nusb::transfer::EndpointDirection>(pipe: &mut Endpoint<Bulk, D>, ti
     pipe.wait_next_complete(CANCEL).ok_or(Error::Timeout)
 }
 
+/// Wait for a control request, but not longer than `limit`. The system ends a request whose own time is up; if it does
+/// not even do that, nusb keeps the request.
+fn within<T>(request: impl Future<Output = std::result::Result<T, TransferError>>, limit: Duration) -> Result<T> {
+    struct Unpark(Thread);
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let waker = Arc::new(Unpark(thread::current())).into();
+    let mut request = pin!(request);
+    let end = Instant::now() + limit;
+    loop {
+        if let Poll::Ready(done) = request.as_mut().poll(&mut Context::from_waker(&waker)) {
+            return done.map_err(transfer_error);
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error::Timeout);
+        }
+        thread::park_timeout(left);
+    }
+}
+
 /// A buffer for `len` bytes: the one from the last transfer if it is large enough.
 fn buffer<D: nusb::transfer::EndpointDirection>(spare: Option<Buffer>, pipe: &Endpoint<Bulk, D>, len: usize) -> Buffer {
     let mut buffer = spare.filter(|b| b.capacity() >= len).unwrap_or_else(|| pipe.allocate(len));
@@ -190,7 +218,7 @@ impl Transport for Usb {
             index: setup.index,
             length: data.len() as u16,
         };
-        let answer = self.device.control_in(request, timeout).wait().map_err(transfer_error)?;
+        let answer = within(self.device.control_in(request, timeout).into_future(), timeout + CANCEL)?;
         data.get_mut(..answer.len()).ok_or(Error::Overflow)?.copy_from_slice(&answer);
         Ok(answer.len())
     }
@@ -205,7 +233,7 @@ impl Transport for Usb {
             index: setup.index,
             data,
         };
-        self.device.control_out(request, timeout).wait().map_err(transfer_error)?;
+        within(self.device.control_out(request, timeout).into_future(), timeout + CANCEL)?;
         Ok(data.len())
     }
 
@@ -287,7 +315,7 @@ fn product(device: &nusb::Device) -> Result<String> {
             index: language,
             length: 255,
         };
-        let text = device.control_in(request, STANDARD).wait().map_err(transfer_error)?;
+        let text = within(device.control_in(request, STANDARD).into_future(), STANDARD + CANCEL)?;
         if text.len() < 4 || text[1] != 3 { Err(Error::Io) } else { Ok(text) }
     };
     let languages = get(0, 0)?;
@@ -330,5 +358,45 @@ impl Bridge {
         bridge.take_over()?;
         bridge.describe(product, speed);
         Ok(bridge)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::task::Waker;
+
+    #[test]
+    fn a_request_that_never_ends() {
+        let start = Instant::now();
+        assert_eq!(
+            within(std::future::pending::<std::result::Result<(), _>>(), Duration::from_millis(50)),
+            Err(Error::Timeout)
+        );
+        assert!(start.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn a_request_that_ends_later() {
+        let state = Mutex::new((false, None::<Waker>));
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(50));
+                let mut state = state.lock().unwrap();
+                state.0 = true;
+                if let Some(waker) = state.1.take() {
+                    waker.wake();
+                }
+            });
+            let request = std::future::poll_fn(|context| {
+                let mut state = state.lock().unwrap();
+                state.1 = Some(context.waker().clone());
+                if state.0 { Poll::Ready(Err::<(), _>(TransferError::Stall)) } else { Poll::Pending }
+            });
+            let start = Instant::now();
+            assert_eq!(within(request, Duration::from_secs(60)), Err(Error::Stall));
+            assert!(start.elapsed() < Duration::from_secs(30));
+        });
     }
 }
