@@ -116,7 +116,7 @@ Switch the dock off and on before you go on, also if a new session opens without
 armed transfer, opening it fails with `Error::Io`.
 
 After a failed bulk transfer or stream, the library refuses more of both in that session with
-`Error::Stopped`.
+`Error::Stopped`. Switch the dock off and on, then open it again.
 
 ## Waiting for the device
 

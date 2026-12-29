@@ -95,7 +95,7 @@ On Linux, use `sudo` or add the [udev rule](driver/README.md#access-without-root
 | BARs | sizes, addresses, single reads and writes, streams; no I/O BARs |
 | Bulk | through a 512 KiB buffer in the dock, which the device reads and writes as bus master |
 | Interrupts | none: MSI and INTx don't reach the host, so drivers have to poll |
-| Failed bulk transfer | the dock has to be switched off and on before the next one |
+| Failed bulk transfer | the library refuses the next ones; switch the dock off and on, then open it again |
 | Device access to host memory | none: the device reaches the dock's buffer and nothing behind it |
 | Link | PCIe Gen3 x2, brought up by the firmware when the dock starts; `xbctl up` resets the card and does it again |
 

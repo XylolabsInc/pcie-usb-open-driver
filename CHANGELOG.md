@@ -6,6 +6,9 @@ The library, the software model, `xbctl` and the examples are in Rust. New: the 
 NVMe driver, and a modeled NVMe drive with a disk. `libxbridge` keeps its C interface and the Python binding, and no
 longer needs libusb. The Python model and the Python versions of `xbctl` and the examples are gone.
 
+After a failed bulk transfer or stream, the library refuses further ones with `Error::Stopped` (`-EIO` in C), as in v0.1.0. The dock
+then has to be switched off and on.
+
 Changes for C programs:
 
 - A transport that calls back into the same `xb` gets `-EDEADLK`.
