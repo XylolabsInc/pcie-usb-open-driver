@@ -86,14 +86,19 @@ unsafe fn output(data: *mut c_void, size: size_t, f: impl FnOnce(&mut [u8]) -> R
     if data.is_null() && size != 0 {
         return Err(Error::InvalidArgument);
     }
-    let mut own = Vec::new();
-    own.try_reserve_exact(size).map_err(|_| Error::NoMemory)?;
-    own.resize(size, 0);
+    let mut own = zeroed(size)?;
     f(&mut own)?;
     if size != 0 {
         unsafe { data.cast::<u8>().copy_from_nonoverlapping(own.as_ptr(), size) };
     }
     Ok(())
+}
+
+fn zeroed(size: size_t) -> Result<Vec<u8>> {
+    let mut own = Vec::new();
+    own.try_reserve_exact(size).map_err(|_| Error::NoMemory)?;
+    own.resize(size, 0);
+    Ok(own)
 }
 
 fn bus(number: c_uint) -> Result<u8> {
@@ -444,12 +449,19 @@ pub unsafe extern "C" fn xb_sram_read_finish(b: *mut xb, cookie: *mut c_void, si
     }
     unsafe {
         with(b, |bridge| {
-            let waiting = (*b).read().take_if(|read| read.cookie == cookie.addr()).ok_or(Error::InvalidArgument)?;
+            let mut read = (*b).read();
+            let of_cookie = |read: &&mut Read| read.cookie == cookie.addr();
+            let waiting = read.as_mut().filter(of_cookie).ok_or(Error::InvalidArgument)?;
+            // Without memory the read goes on waiting, and the cookie stays good.
+            let mut own = zeroed(waiting.size)?;
+            let Some(waiting) = read.take() else { return Err(Error::InvalidArgument) };
             if size != waiting.size {
                 bridge.sram_read_cancel(waiting.read);
                 return Err(Error::Io);
             }
-            output(waiting.data, size, |data| bridge.sram_read_finish(waiting.read, data))
+            bridge.sram_read_finish(waiting.read, &mut own)?;
+            waiting.data.cast::<u8>().copy_from_nonoverlapping(own.as_ptr(), size);
+            Ok(())
         })
     }
 }

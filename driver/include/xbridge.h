@@ -46,7 +46,7 @@ int xb_pcie_power(xb *, int on, int allow_reset);
  * the answer: -EPROTO if the device refuses, -EAGAIN if it is still starting.  Memory writes have no answer. */
 int xb_tlp(xb *, uint8_t type, uint64_t address, uint32_t *value, unsigned size);
 /* Streams of 4-byte packets.  An address that never answers can hang the dock: try xb_tlp on it first.  After an error
- * of a stream or bulk transfer the session refuses both. */
+ * of a stream or bulk transfer the session refuses both.  Reads need their size once more in host memory. */
 int xb_mem_read(xb *, uint64_t address, void *, size_t);
 int xb_mem_write(xb *, uint64_t address, const void *, size_t);
 int xb_cfg_read(xb *, unsigned bus, unsigned dev, unsigned fn, unsigned reg, unsigned size, uint32_t *);
