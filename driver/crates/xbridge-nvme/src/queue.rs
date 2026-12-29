@@ -28,8 +28,7 @@ pub(crate) struct Queue {
     place: Place,
     /// Copy of the submission queue; the host can only write a whole sector.
     commands: [u8; SECTOR],
-    /// Next free entry, and the one the controller takes next.
-    free: u32,
+    /// The entry the controller takes next.
     next: u32,
     /// Commands put so far, for their numbers.
     put: u16,
@@ -43,7 +42,7 @@ impl Queue {
     pub(crate) fn new(number: u64, entries: u32, place: Place) -> Self {
         debug_assert!(entries as usize * Command::SIZE <= SECTOR);
         let commands = [0; SECTOR];
-        Self { number, entries, place, commands, free: 0, next: 0, put: 0, completed: 0, stopped: false }
+        Self { number, entries, place, commands, next: 0, put: 0, completed: 0, stopped: false }
     }
 
     pub(crate) fn entries(&self) -> u32 {
@@ -62,14 +61,15 @@ impl Queue {
         (4 - self.completed % 4) % 4 + 1
     }
 
-    /// Add commands. They have to fit behind those that are still to run.
+    /// Put in the commands that run next. Those left over from a round that failed must never run, so they go.
     pub(crate) fn put(&mut self, commands: &[Command]) {
         debug_assert!(commands.len() < self.entries as usize);
+        let mut entry = self.next;
         for command in commands {
             self.put = self.put.wrapping_add(1);
-            let at = self.free as usize * Command::SIZE;
+            let at = entry as usize * Command::SIZE;
             self.commands[at..at + Command::SIZE].copy_from_slice(&command.number(self.put).0);
-            self.free = (self.free + 1) % self.entries;
+            entry = (entry + 1) % self.entries;
         }
     }
 

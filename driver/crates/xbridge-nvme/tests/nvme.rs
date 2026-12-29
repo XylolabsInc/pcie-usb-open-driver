@@ -147,6 +147,36 @@ fn a_failed_command_and_the_next_one() {
 }
 
 #[test]
+fn commands_behind_a_failed_one_never_run() {
+    let mut content = content();
+    let model = Model::nvme_disk(content.clone());
+    let mut device = device(&model);
+    let mut nvme = Nvme::attach(&mut device).unwrap();
+    let mut disk = nvme.disk(1).unwrap();
+    disk.allow_writes();
+    let mut data = vec![0; 512 * BLOCK];
+    for write in [true, false] {
+        // Four commands, of which the first fails.
+        model.lock().faults.nvme_status = 0x281;
+        let result = if write { disk.write(0, &data) } else { disk.read(0, &mut data) };
+        assert_eq!(result, Err(Error::Status(0x281)));
+        model.lock().faults.nvme_status = 0;
+        disk.write(1000, &[7; BLOCK]).unwrap();
+        content[1000 * BLOCK..][..BLOCK].fill(7);
+        assert!(*model.lock().disk().unwrap() == content);
+        disk.read(1500, &mut data).unwrap();
+        assert!(data == content[1500 * BLOCK..][..data.len()]);
+    }
+}
+
+#[test]
+fn a_controller_with_short_queues_has_no_disk() {
+    let mut device = device(&Model::nvme());
+    let mut nvme = Nvme::attach(&mut device).unwrap();
+    assert!(matches!(nvme.disk(1), Err(Error::Unsupported(_))));
+}
+
+#[test]
 fn a_failed_bulk_read_stops_the_session() {
     let model = Model::nvme_disk(content());
     let mut device = device(&model);

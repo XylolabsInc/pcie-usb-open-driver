@@ -53,6 +53,8 @@ const ENABLE: u32 = 4 << 20 | 6 << 16 | 1;
 /// Normal shutdown.
 const SHUTDOWN: u32 = 1 << 14;
 const PAGE: usize = 4096;
+/// Entries of the I/O submission queue.
+const COMMAND_ENTRIES: u32 = 8;
 
 // The buffer of the dock. Its first page is the one that the host can also read with control requests.
 const ANSWER: usize = 0;
@@ -65,6 +67,8 @@ const PAGES: usize = 3 * SLOT;
 pub struct Nvme<'d> {
     device: &'d mut Device,
     identity: Identity,
+    /// Most entries of an I/O queue.
+    entries: u32,
     /// Distance between two doorbells.
     stride: u64,
     /// For the controller to change its state.
@@ -92,6 +96,7 @@ impl<'d> Driver<'d> for Nvme<'d> {
         let mut nvme = Self {
             device,
             identity: Identity::default(),
+            entries: (low & 0xffff) + 1,
             stride: 4 << (high & 15),
             limit: Duration::from_millis(u64::from(low >> 24) * 500 + 1000),
             admin: Queue::new(0, 2, Place { commands: ADMIN, completions: SYS_XDATA }),
@@ -184,9 +189,12 @@ impl<'d> Nvme<'d> {
 
     /// Open a namespace, usually 1. The first call creates the I/O queues.
     pub fn disk(&mut self, namespace: u32) -> Result<Disk<'_, 'd>> {
+        if self.entries < COMMAND_ENTRIES {
+            return Err(Error::Unsupported("the controller takes only shorter queues"));
+        }
         let namespace = Namespace::parse(namespace, &self.identify(Command::identify_namespace(namespace))?)?;
         if self.transfers.is_none() {
-            let queue = Queue::new(1, 8, Place { commands: COMMANDS, completions: CQ_XDATA });
+            let queue = Queue::new(1, COMMAND_ENTRIES, Place { commands: COMMANDS, completions: CQ_XDATA });
             queue.clear(self.device)?;
             // Every page of the upper half, where the data is. A command points to the part it needs.
             let mut pages = Vec::with_capacity(SLOT);
