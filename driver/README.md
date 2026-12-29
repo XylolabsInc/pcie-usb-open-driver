@@ -18,7 +18,7 @@ xbridge-model = { git = "https://github.com/XylolabsInc/pcie-usb-open-driver" }
 | Directory | |
 | --- | --- |
 | `crates/xbridge/` | USB, PCIe packets, config space, BARs, the dock's buffer, copies with a DesignWare eDMA |
-| `crates/xbridge-model/` | software model of the dock with a made-up device or an NVMe controller |
+| `crates/xbridge-model/` | software model of the dock with a made-up device, an NVMe controller or a model of your own |
 | `crates/xbridge-nvme/` | NVMe driver |
 | `crates/xbctl/` | the command line tool `xbctl` and the examples |
 | `crates/xbridge-capi/`, `include/`, `python/` | the library for C and Python programs |

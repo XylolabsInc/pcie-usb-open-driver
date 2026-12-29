@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 use crate::nvme::Controller;
 use crate::{DRAM, LISTS, Options};
+use std::any::Any;
 use std::collections::BTreeMap;
 use xbridge::{
     CQ_BASE, CQ_XDATA, Error, LINK_UP, LTSSM, Result, SRAM_BASE, SRAM_XDATA, SYS_BASE, SYS_XDATA, Setup, Trigger,
@@ -25,6 +26,63 @@ pub(crate) type Answer<T> = std::result::Result<T, Refusal>;
 
 pub(crate) fn require(condition: bool, message: &str) -> Answer<()> {
     if condition { Ok(()) } else { Err(Refusal::Mistake(message.into())) }
+}
+
+/// What the config space of your own device says.
+#[derive(Clone, Debug)]
+pub struct CardInfo {
+    /// Vendor and device IDs, in config-space order.
+    pub identity: u32,
+    /// Class code.
+    pub class: u32,
+    /// Revision ID.
+    pub revision: u8,
+    /// Subsystem vendor and device IDs.
+    pub subsystem: u32,
+    /// Sizes of the six BARs.
+    pub bar_sizes: [usize; 6],
+    /// Flags of the six BARs.
+    pub bar_flags: [u32; 6],
+    /// Config-space capability offset and ID, in linked-list order.
+    pub capabilities: Vec<(u8, u8)>,
+}
+
+/// A device of your own for the modeled dock. An error text goes to [`Dock::errors`], and the request of the host fails.
+pub trait Card: std::fmt::Debug + Send + Any {
+    /// Read a BAR after address decoding.
+    fn read(&mut self, dock: &mut Dock, bar: usize, offset: usize, size: usize)
+    -> std::result::Result<Vec<u8>, String>;
+    /// Write a BAR after address decoding.
+    fn write(&mut self, dock: &mut Dock, bar: usize, offset: usize, data: &[u8]) -> std::result::Result<(), String>;
+    /// Validate a BAR read before advancing the card.
+    fn check_read(&mut self, _bar: usize, _offset: usize, _size: usize) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    /// Count a bulk request.
+    fn bulk(&mut self) {}
+    /// Advance pending operations before a read or a bulk wait.
+    fn progress(&mut self, _dock: &mut Dock) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    /// Advance during a bulk read wait.
+    fn wait(&mut self, dock: &mut Dock) -> std::result::Result<(), String> {
+        self.progress(dock)
+    }
+    /// Check a config write before it is applied.
+    fn config_write(&mut self, _register: usize, _value: u32, _enables: u8) -> std::result::Result<(), String> {
+        Ok(())
+    }
+    /// Check a bulk write before the buffer is filled.
+    fn bulk_write(&mut self, _offset: usize, _size: usize) -> std::result::Result<(), String> {
+        Ok(())
+    }
+}
+
+fn refusal_text(refusal: Refusal) -> String {
+    match refusal {
+        Refusal::Mistake(message) => message,
+        Refusal::Failure(error) => error.to_string(),
+    }
 }
 
 /// What happened, in order.
@@ -170,6 +228,10 @@ pub struct Dock {
     /// Content of the BARs.
     pub bars: [Vec<u8>; 6],
     bar_flags: [u32; 6],
+    bar_sizes: [usize; 6],
+    external: Option<Box<dyn Card>>,
+    /// Your device refused to go on, so the transfer that waits for it fails.
+    failed_wait: bool,
     probing: [bool; 6],
     stream: Option<Stream>,
     /// A packet for the host that nobody fetched.
@@ -247,6 +309,73 @@ impl Dock {
         dock
     }
 
+    pub(crate) fn external(options: Options, info: CardInfo, device: Box<dyn Card>) -> Self {
+        let endpoint = Endpoint { identity: info.identity, class: info.class, sizes: [0; 6], flags: info.bar_flags };
+        let mut dock = Self::new(options, endpoint, None);
+        dock.bar_sizes = info.bar_sizes;
+        let function = &mut dock.config[usize::from(dock.options.endpoint_bus)];
+        function[8] = info.revision;
+        put32(function, 0x2c, info.subsystem);
+        function[0x34] = info.capabilities.first().map_or(0, |cap| cap.0);
+        function[0x50..0x54].fill(0);
+        function[0x100..0x104].fill(0);
+        for (i, &(offset, kind)) in info.capabilities.iter().enumerate() {
+            function[usize::from(offset)] = kind;
+            function[usize::from(offset) + 1] = info.capabilities.get(i + 1).map_or(0, |cap| cap.0);
+        }
+        // The device control register of the PCIe capability as after a reset.
+        for &(offset, _) in info.capabilities.iter().filter(|&&(offset, kind)| kind == 0x10 && offset < 0xf0) {
+            function[usize::from(offset) + 8..][..2].copy_from_slice(&0x2810u16.to_le_bytes());
+        }
+        dock.external = Some(device);
+        dock
+    }
+
+    /// Access the concrete external device while holding the model lock.
+    pub fn card<T: Card>(&mut self) -> Option<&mut T> {
+        (self.external.as_deref_mut()? as &mut dyn Any).downcast_mut()
+    }
+
+    /// Read dock memory as a bus master.
+    pub fn card_read(&mut self, address: u64, size: usize) -> std::result::Result<Vec<u8>, String> {
+        self.require_master().map_err(refusal_text)?;
+        let valid = [(SRAM_BASE, self.sram.len()), (SYS_BASE, self.sys.len()), (CQ_BASE, self.cq.len())]
+            .into_iter()
+            .any(|(base, len)| inside(address, size, base, len).is_some());
+        if !valid {
+            return Err(format!("unmapped memory {address:#x}+{size:#x}"));
+        }
+        self.read_memory(address, size).map_err(refusal_text)
+    }
+
+    /// Write dock memory as a bus master.
+    pub fn card_write(&mut self, address: u64, data: &[u8]) -> std::result::Result<(), String> {
+        self.require_master().map_err(refusal_text)?;
+        let valid = [(SRAM_BASE, self.sram.len()), (SYS_BASE, self.sys.len()), (CQ_BASE, self.cq.len())]
+            .into_iter()
+            .any(|(base, len)| inside(address, data.len(), base, len).is_some());
+        if !valid {
+            return Err(format!("unmapped memory {address:#x}+{:#x}", data.len()));
+        }
+        self.write_memory(address, data, true).map_err(refusal_text)
+    }
+
+    /// Check whether PCIe bus mastering is enabled.
+    pub fn card_require_master(&self) -> std::result::Result<(), String> {
+        self.require_master().map_err(refusal_text)
+    }
+
+    /// Read an endpoint configuration word.
+    pub fn card_config16(&self, offset: usize) -> u16 {
+        let config = &self.config[usize::from(self.options.endpoint_bus)];
+        u16::from_le_bytes([config[offset], config[offset + 1]])
+    }
+
+    /// Direction, offset and size of the armed transfer.
+    pub fn armed(&self) -> Option<(bool, usize, usize)> {
+        self.armed.map(|a| (a.to_host, a.offset, a.size))
+    }
+
     fn new(options: Options, endpoint: Endpoint, controller: Option<Controller>) -> Self {
         let last = usize::from(options.endpoint_bus);
         let mut config = vec![vec![0; PAGE]; last + 1];
@@ -276,6 +405,9 @@ impl Dock {
             dram: vec![0; options.dram_size],
             bars: endpoint.sizes.map(|size| vec![0; size]),
             bar_flags: endpoint.flags,
+            bar_sizes: endpoint.sizes,
+            external: None,
+            failed_wait: false,
             options,
             probing: [false; 6],
             stream: None,
@@ -349,6 +481,12 @@ impl Dock {
             let routed = usize::from(bridge[0x19]) == parent + 1 && usize::from(bridge[0x1a]) >= bus;
             require(routed, "unrouted bus")?;
         }
+        if bus == usize::from(last)
+            && let Some(word) = write
+            && let Some(device) = self.external.as_mut()
+        {
+            device.config_write(register, word, enables).map_err(Refusal::Mistake)?;
+        }
         let data = &mut self.config[bus];
         if bus == usize::from(last) && (0x10..0x28).contains(&register) {
             let bar = (register - 0x10) / 4;
@@ -358,13 +496,13 @@ impl Dock {
                 return Ok(0);
             }
             if write.is_none() && self.probing[bar] {
-                let mask = |bar: usize| (self.bars[bar].len() as u64).wrapping_neg();
+                let mask = |bar: usize| (self.bar_sizes[bar] as u64).wrapping_neg();
                 if bar > 0 && self.bar_flags[bar - 1] & 6 == 4 {
                     return Ok((mask(bar - 1) >> 32) as u32);
                 }
                 let flags = self.bar_flags[bar];
                 let writable = if flags & 1 != 0 { 0xfffc } else { 0xffff_fff0 };
-                return Ok(if self.bars[bar].is_empty() { 0 } else { mask(bar) as u32 & writable | flags });
+                return Ok(if self.bar_sizes[bar] == 0 { 0 } else { mask(bar) as u32 & writable | flags });
             }
             self.probing[bar] = false;
         }
@@ -407,22 +545,25 @@ impl Dock {
             (LISTS, Area::Bar(0)),
         ];
         for (base, area) in fixed {
+            if self.external.is_some() && matches!(area, Area::Dram | Area::Bar(_)) {
+                continue;
+            }
             if let Some(offset) = inside(address, size, base, self.area(area).len()) {
                 return Ok((area, offset));
             }
         }
         let function = self.function();
         if function[4] & 2 != 0 {
-            for (bar, content) in self.bars.iter().enumerate() {
+            for (bar, &aperture) in self.bar_sizes.iter().enumerate() {
                 let flags = self.bar_flags[bar];
-                if content.is_empty() || flags & 1 != 0 {
+                if aperture == 0 || flags & 1 != 0 {
                     continue;
                 }
                 let mut base = u64::from(get32(function, 0x10 + 4 * bar) & !15);
                 if flags & 6 == 4 {
                     base |= u64::from(get32(function, 0x14 + 4 * bar)) << 32;
                 }
-                if let Some(offset) = inside(address, size, base, content.len()) {
+                if let Some(offset) = inside(address, size, base, self.bar_sizes[bar]) {
                     return Ok((Area::Bar(bar), offset));
                 }
             }
@@ -433,6 +574,15 @@ impl Dock {
     /// Read what an address points to.
     pub(crate) fn read_memory(&mut self, address: u64, size: usize) -> Answer<Vec<u8>> {
         let (area, offset) = self.mapping(address, size)?;
+        if let Area::Bar(bar) = area
+            && let Some(mut device) = self.external.take()
+        {
+            let result = device.check_read(bar, offset, size).and_then(|()| device.progress(self)).and_then(|()| {
+                if self.faults.link_down { Ok(vec![0xff; size]) } else { device.read(self, bar, offset, size) }
+            });
+            self.external = Some(device);
+            return result.map_err(Refusal::Mistake);
+        }
         if area == Area::Bar(EDMA) {
             self.progress();
             if self.faults.link_down {
@@ -445,6 +595,13 @@ impl Dock {
     /// Write to where an address points. `device`: as bus master.
     pub(crate) fn write_memory(&mut self, address: u64, value: &[u8], device: bool) -> Answer<()> {
         let (area, offset) = self.mapping(address, value.len())?;
+        if let Area::Bar(bar) = area
+            && let Some(mut external) = self.external.take()
+        {
+            let result = external.write(self, bar, offset, value);
+            self.external = Some(external);
+            return result.map_err(Refusal::Mistake);
+        }
         if device && let Some(armed) = self.armed.as_mut().filter(|armed| armed.to_host) {
             match area {
                 Area::Sram => {
@@ -726,6 +883,9 @@ impl Dock {
             return Err(Error::Timeout);
         }
         self.log.push(Event::Bulk { endpoint, size });
+        if let Some(card) = self.external.as_mut() {
+            card.bulk();
+        }
         let answer = run(self);
         self.outcome(answer)?;
         let faults = &mut self.faults;
@@ -760,6 +920,9 @@ impl Dock {
                     let free = end <= source || source + i128::from(get32(registers, 8)) <= start;
                     require(free, "SRAM half reused during DMA")?;
                 }
+                if let Some(device) = dock.external.as_mut() {
+                    device.bulk_write(armed.offset, data.len()).map_err(Refusal::Mistake)?;
+                }
                 dock.sram[armed.offset..armed.offset + armed.size].copy_from_slice(data);
                 dock.armed = None;
             } else {
@@ -771,6 +934,9 @@ impl Dock {
 
     /// A bulk transfer to the host.
     pub fn bulk_in(&mut self, endpoint: u8, data: &mut [u8]) -> Result<usize> {
+        if std::mem::take(&mut self.failed_wait) {
+            return Err(Error::Protocol);
+        }
         self.bulk(endpoint, data.len(), |dock| {
             if endpoint == 0x81
                 && let Some(stream) = dock.stream.filter(|stream| !stream.write)
@@ -821,7 +987,16 @@ impl Dock {
     pub fn take_pending(&mut self, ticket: u64) -> Option<(u8, usize)> {
         let transfer = self.pending.remove(&ticket)?;
         if transfer.0 == 0x81 {
-            self.progress();
+            if let Some(mut device) = self.external.take() {
+                let result = device.wait(self);
+                self.external = Some(device);
+                if let Err(error) = result {
+                    self.errors.push(error);
+                    self.failed_wait = true;
+                }
+            } else {
+                self.progress();
+            }
         }
         Some(transfer)
     }

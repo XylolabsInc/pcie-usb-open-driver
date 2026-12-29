@@ -17,12 +17,33 @@
 //! assert!(model.lock().errors.is_empty());
 //! # Ok::<(), xbridge::Error>(())
 //! ```
+//! A model of your own device goes into the dock with [`Model::with_device`]:
+//!
+//! ```
+//! use xbridge_model::{Card, CardInfo, Dock, Model, Options};
+//!
+//! #[derive(Debug)]
+//! struct Register(u32);
+//! impl Card for Register {
+//!     fn read(&mut self, _: &mut Dock, _: usize, _: usize, _: usize) -> Result<Vec<u8>, String> {
+//!         Ok(self.0.to_le_bytes().to_vec())
+//!     }
+//!     fn write(&mut self, _: &mut Dock, _: usize, _: usize, data: &[u8]) -> Result<(), String> {
+//!         self.0 = u32::from_le_bytes(data.try_into().map_err(|_| "word required")?);
+//!         Ok(())
+//!     }
+//! }
+//! let info = CardInfo { identity: 0x5678_1234, class: 0, revision: 1, subsystem: 0,
+//!     bar_sizes: [4096, 0, 0, 0, 0, 0], bar_flags: [0; 6], capabilities: vec![] };
+//! let model = Model::with_device(Options::default(), info, Register(0));
+//! assert_eq!(model.lock().card::<Register>().unwrap().0, 0);
+//! ```
 #![forbid(unsafe_code)]
 
 mod dock;
 mod nvme;
 
-pub use dock::{Dock, Event, Faults};
+pub use dock::{Card, CardInfo, Dock, Event, Faults};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use xbridge::{Error, Result, Setup, Ticket, Transport, Trigger};
@@ -71,6 +92,11 @@ impl Model {
     /// The accelerator with other options.
     pub fn with_options(options: Options) -> Self {
         Self(Arc::new(Mutex::new(Dock::accelerator(options))))
+    }
+
+    /// A dock with a device supplied by another crate.
+    pub fn with_device(options: Options, info: CardInfo, device: impl Card + 'static) -> Self {
+        Self(Arc::new(Mutex::new(Dock::external(options, info, Box::new(device)))))
     }
 
     /// An NVMe controller that knows one command, identify controller.

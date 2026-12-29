@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+The software model takes a model of your own device: `Model::with_device` and the trait `Card`.
+
 ## v0.2.0
 
 The library, the software model, `xbctl` and the examples are in Rust. New: the traits and types for drivers of PCIe devices, an
