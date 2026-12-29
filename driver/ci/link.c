@@ -6,14 +6,14 @@
 #include <stdio.h>
 #include <string.h>
 
-static int closed;
+static int closed, fail_arm;
 
 static int control(void *user, uint8_t type, uint8_t request, uint16_t value, uint16_t index, void *data, uint16_t size,
                    unsigned timeout)
 {
     (void)user, (void)value, (void)index, (void)timeout;
     if (type == 0x40 && request == 0xf2)
-        return 0;
+        return fail_arm ? -EINVAL : 0;
     if (type != 0xc0 || request != 0xe4)
         return -EPIPE;
     memset(data, 0x5a, size);
@@ -76,6 +76,8 @@ int main(void)
     CHECK(xb_sram_write(b, 1, data, 512) == -EINVAL);
     CHECK(xb_sram_read_start(b, 0, data, 512, &read) == 0 && read);
     CHECK(xb_sram_read_start(b, 0, data, 512, &other) == -EBUSY && !other);
+    other = read;
+    CHECK(xb_sram_read_start(b, 0, data, 512, &read) == -EBUSY && read == other);
     CHECK(xb_sram_read_finish(b, data, 512) == -EINVAL);
     CHECK(xb_sram_read_finish(b, read, 512) == -ENODEV);
     CHECK(xb_sram_read_finish(b, read, 512) == -EINVAL);
@@ -83,6 +85,14 @@ int main(void)
     CHECK(!closed);
     xb_close(b);
     CHECK(closed == 1);
+    /* An error of the transport after the request has gone out is never one of the arguments. */
+    CHECK(xb_open_transport(&transport, NULL, 0, &b) == 0);
+    fail_arm = 1;
+    CHECK(xb_sram_read_start(b, 0, data, 512, &read) == -EINVAL && !read);
+    fail_arm = 0;
+    CHECK(xb_sram_read_start(b, 0, data, 512, &read) == -EIO);
+    xb_close(b);
+    CHECK(closed == 2);
     puts("the C program works");
     return 0;
 }

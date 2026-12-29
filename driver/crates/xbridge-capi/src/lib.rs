@@ -19,7 +19,7 @@ use libc::{EDEADLK, EINVAL, EPERM, c_char, c_int, c_uint, c_void, size_t};
 use std::ffi::CString;
 use std::ptr::{null_mut, without_provenance_mut};
 use std::slice;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use xbridge::{Bar, Bridge, BulkRead, DmaConfig, Error, Function, HALF, Packet, Result, Trigger};
@@ -80,13 +80,20 @@ unsafe fn input<'a>(data: *const c_void, size: size_t) -> Result<&'a [u8]> {
     }
 }
 
-unsafe fn output<'a>(data: *mut c_void, size: size_t) -> Result<&'a mut [u8]> {
-    match (data.is_null(), size) {
-        (_, 0) => Ok(&mut []),
-        (true, _) => Err(Error::InvalidArgument),
-        (false, _) if isize::try_from(size).is_err() => Err(Error::InvalidArgument),
-        (false, _) => Ok(unsafe { slice::from_raw_parts_mut(data.cast(), size) }),
+/// Give C the bytes that `f` puts into a buffer, if it succeeds. The memory of C may be uninitialized, so `f` never sees
+/// it, and after an error it is as before.
+unsafe fn output(data: *mut c_void, size: size_t, f: impl FnOnce(&mut [u8]) -> Result<()>) -> Result<()> {
+    if data.is_null() && size != 0 {
+        return Err(Error::InvalidArgument);
     }
+    let mut own = Vec::new();
+    own.try_reserve_exact(size).map_err(|_| Error::NoMemory)?;
+    own.resize(size, 0);
+    f(&mut own)?;
+    if size != 0 {
+        unsafe { data.cast::<u8>().copy_from_nonoverlapping(own.as_ptr(), size) };
+    }
+    Ok(())
 }
 
 fn bus(number: c_uint) -> Result<u8> {
@@ -172,7 +179,7 @@ pub unsafe extern "C" fn xb_set_timeout(b: *mut xb, milliseconds: c_uint) -> c_i
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xb_xdata_read(b: *mut xb, bank: u8, address: u16, data: *mut c_void, size: size_t) -> c_int {
-    unsafe { with(b, |bridge| bridge.xdata_read(bank, address, output(data, size)?)) }
+    unsafe { with(b, |bridge| output(data, size, |data| bridge.xdata_read(bank, address, data))) }
 }
 
 #[unsafe(no_mangle)]
@@ -227,7 +234,7 @@ pub unsafe extern "C" fn xb_tlp(b: *mut xb, kind: u8, address: u64, value: *mut 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xb_mem_read(b: *mut xb, address: u64, data: *mut c_void, size: size_t) -> c_int {
-    unsafe { with(b, |bridge| bridge.read(address, output(data, size)?)) }
+    unsafe { with(b, |bridge| output(data, size, |data| bridge.read(address, data))) }
 }
 
 #[unsafe(no_mangle)]
@@ -329,18 +336,29 @@ pub unsafe extern "C" fn xb_pcie_assign(
     memory: u64,
     prefetch: u64,
 ) -> c_int {
-    let Some(bars) = (unsafe { bars.as_mut() }) else { return -EINVAL };
+    if bars.is_null() {
+        return -EINVAL;
+    }
+    let bars = bars.cast::<xb_bar>();
     unsafe {
         with(b, |bridge| {
+            // The caller may have set only the size, and the flags of those BARs that have one.
             let mut own = [Bar::default(); 6];
-            for (i, (own, bar)) in own.iter_mut().zip(&*bars).enumerate() {
-                *own = Bar { index: i as u8, address: bar.address, size: bar.size, flags: bar.flags };
+            let mut i = 0;
+            while i < own.len() {
+                let bar = bars.add(i);
+                own[i].size = (&raw const (*bar).size).read();
+                if own[i].size != 0 {
+                    own[i].flags = (&raw const (*bar).flags).read();
+                }
+                // The upper half of a 64-bit address has no BAR of its own.
+                i += if own[i].is_memory() && own[i].flags & 6 == 4 { 2 } else { 1 };
             }
-            let result = bridge.pcie_assign(bus(number)?, &mut own, memory, prefetch);
-            for (bar, own) in bars.iter_mut().zip(own) {
-                bar.address = own.address;
+            bridge.pcie_assign(bus(number)?, &mut own, memory, prefetch)?;
+            for (i, own) in own.iter().enumerate().filter(|(_, own)| own.is_memory()) {
+                (&raw mut (*bars.add(i)).address).write(own.address);
             }
-            result
+            Ok(())
         })
     }
 }
@@ -397,15 +415,21 @@ pub unsafe extern "C" fn xb_sram_read_start(
     size: size_t,
     cookie: *mut *mut c_void,
 ) -> c_int {
-    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    static NEXT: Mutex<usize> = Mutex::new(1);
     if b.is_null() || data.is_null() || cookie.is_null() || size > HALF {
         return -EINVAL;
     }
     unsafe {
-        cookie.write(null_mut());
         with(b, |bridge| {
+            // The cookie of the read that waits may be in the same place.
+            if (*b).read().is_none() {
+                cookie.write(null_mut());
+            }
+            let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
+            let number = *next;
+            *next = number.checked_add(1).ok_or(Error::Overflow)?;
+            drop(next);
             let read = bridge.sram_read_start(offset as usize, size)?;
-            let number = NEXT.fetch_add(1, Ordering::Relaxed);
             *(*b).read() = Some(Read { cookie: number, read, data, size });
             cookie.write(without_provenance_mut(number));
             Ok(())
@@ -425,7 +449,7 @@ pub unsafe extern "C" fn xb_sram_read_finish(b: *mut xb, cookie: *mut c_void, si
                 bridge.sram_read_cancel(waiting.read);
                 return Err(Error::Io);
             }
-            bridge.sram_read_finish(waiting.read, output(waiting.data, size)?)
+            output(waiting.data, size, |data| bridge.sram_read_finish(waiting.read, data))
         })
     }
 }
@@ -480,7 +504,7 @@ pub unsafe extern "C" fn xb_dma_copy(
     unsafe {
         with(b, |bridge| match direction {
             0 => bridge.dma_write(device, input(host, size)?),
-            1 => bridge.dma_read(device, output(host, size)?),
+            1 => output(host, size, |data| bridge.dma_read(device, data)),
             _ => Err(Error::InvalidArgument),
         })
     }

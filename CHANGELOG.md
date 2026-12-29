@@ -19,6 +19,7 @@ Changes for C programs:
 - Closing a session cancels its unfinished bulk read first.
 - While a bulk read waits for its `xb_sram_read_finish`, other bulk transfers and `xb_mem_read` get `-EBUSY`, and nothing is sent.
 - A second `xb_sram_read_finish` with the same cookie returns `-EINVAL`.
+- `xb_pcie_assign` leaves the BARs as they were if it fails.
 
 ## v0.1.0
 
