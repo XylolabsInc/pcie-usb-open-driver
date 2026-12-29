@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //! Transport, PCIe setup and device discovery against the software model.
-use xbridge::{Bar, Bridge, Device, Error, HALF, MMIO_BASE, PREFETCH_BASE, Packet};
+use xbridge::{Bar, Bridge, Device, Error, HALF, MMIO_BASE, PREFETCH_BASE, Packet, Setup};
 use xbridge_model::{DRAM, Event, Model, Options};
 
 fn model_on(bus: u8) -> Model {
@@ -302,4 +302,50 @@ fn too_many_bridges_and_errors() {
     let model = model_on(2);
     model.lock().faults.firmware_status = 255;
     assert_eq!(connect(&model).pcie_find(), Err(Error::Timeout));
+}
+
+#[test]
+fn a_read_that_nobody_finished_does_not_shift_the_next_one() {
+    let data: Vec<u8> = (0..4096u32).flat_map(|i| i.to_le_bytes()).collect();
+    for usb2 in [false, true] {
+        for clean in [false, true] {
+            let model = Model::with_options(Options { usb2, ..Options::default() });
+            model.lock().dram[..data.len()].copy_from_slice(&data);
+            let mut request = [0; 12];
+            request[..8].copy_from_slice(&DRAM.to_le_bytes());
+            request[8..].copy_from_slice(&1024u32.to_le_bytes());
+            let setup = Setup { kind: 0x40, request: 0xf0, value: 0x0f20, index: 2 };
+            model.lock().control_out(setup, &request).unwrap();
+            model.lock().break_off();
+            let mut bridge = Bridge::with_transport(model.clone(), usb2);
+            if clean {
+                bridge.take_over().unwrap();
+            }
+            let mut out = [0; 4096];
+            bridge.read(DRAM + 8192, &mut out).unwrap();
+            assert_eq!(out == data[8192..12288], clean);
+            assert!(model.lock().errors.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_dock_with_an_active_transfer_is_left_alone() {
+    let model = Model::new();
+    let mut bridge = connect(&model);
+    bridge.xdata_write(0, 0xc450, &[1]).unwrap();
+    let n = model.lock().log.len();
+    assert_eq!(bridge.take_over(), Err(Error::Io));
+    assert_eq!(model.lock().log.len(), n + 1);
+}
+
+#[test]
+fn no_empty_or_broken_packets() {
+    let (model, mut device) = setup(4);
+    let n = model.lock().log.len();
+    assert_eq!(device.bridge().write(DRAM, &[]), Ok(()));
+    for size in [1, 3, 5] {
+        assert_eq!(device.bridge().write(DRAM, &[0; 5][..size]), Err(Error::InvalidArgument));
+    }
+    assert_eq!(model.lock().log.len(), n);
 }

@@ -10,6 +10,8 @@ use xbridge::{
 const PAGE: usize = 4096;
 /// Registers of the eDMA.
 const EDMA: usize = 2;
+/// Register of the bulk endpoint to the host.
+const ENDPOINT_IN: u16 = 0x9094;
 
 /// Why a request of the host, or a packet of the device, came to nothing.
 pub(crate) enum Refusal {
@@ -166,6 +168,8 @@ pub struct Dock {
     bar_flags: [u32; 6],
     probing: [bool; 6],
     stream: Option<Stream>,
+    /// A packet for the host that nobody fetched.
+    leftover: Vec<u8>,
     armed: Option<Armed>,
     completion: [u8; 8],
     jobs: Vec<Job>,
@@ -271,6 +275,7 @@ impl Dock {
             options,
             probing: [false; 6],
             stream: None,
+            leftover: Vec::new(),
             armed: None,
             completion: [0; 8],
             jobs: Vec::new(),
@@ -637,6 +642,9 @@ impl Dock {
                 let bank = usize::from(index >> 8);
                 require(data.is_empty() && bank < 2, "invalid E5 data stage")?;
                 *self.processor_memory(bank, value.into()) = index as u8;
+                if (bank, value) == (0, ENDPOINT_IN) && index & 1 != 0 {
+                    self.leftover.clear();
+                }
             }
             // F0 sends a packet or arms a stream.
             (_, 0xf0) => {
@@ -764,7 +772,10 @@ impl Dock {
                 && let Some(stream) = dock.stream.filter(|stream| !stream.write)
             {
                 require(data.len() == stream.size, "stream length mismatch")?;
-                data.copy_from_slice(&dock.read_memory(stream.address, stream.size)?);
+                let mut packets = std::mem::take(&mut dock.leftover);
+                packets.extend(dock.read_memory(stream.address, stream.size)?);
+                dock.leftover = packets.split_off(stream.size);
+                data.copy_from_slice(&packets);
                 dock.stream = None;
             } else if endpoint == 0x81
                 && let Some(armed) = dock.armed.filter(|armed| armed.to_host)
@@ -780,6 +791,17 @@ impl Dock {
             }
             Ok(())
         })
+    }
+
+    /// The program ends after the first packet of a stream to the host. The next packet stays at the endpoint.
+    pub fn break_off(&mut self) {
+        let packet = if self.options.usb2 { 512 } else { 1024 };
+        if let Some(stream) = self.stream.take_if(|stream| !stream.write && stream.size > packet) {
+            let size = packet.min(stream.size - packet);
+            if let Ok(data) = self.read_memory(stream.address + packet as u64, size) {
+                self.leftover = data;
+            }
+        }
     }
 
     /// Accept a bulk read that waits for the device.

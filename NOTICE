@@ -13,7 +13,8 @@ It works with the following software, none of which is in this repository:
   - the addresses that the device sees, and where the host reads the same memory: the buffer (0x200000, 0xF000), a page for
     status words (0x820000, 0xA000) and the completion page (0x822000, 0xB800), where a word at 0x82200C or an NVMe
     completion ends a bulk read
-  - the registers 0xB450 (state of the link) and 0xC450 (bulk transfer active), which the driver only reads
+  - the registers 0xB450 (state of the link) and 0xC450 (bulk transfer active), which the driver only reads, and 0x9094
+    (bulk endpoint to the host), which it writes once when it opens the dock
 * tinygrad, https://github.com/tinygrad/tinygrad, MIT, Copyright (c) 2024, the tiny corp. Reference for bus numbers,
   bridge windows and the use of the dock's buffer.
 * Linux drivers/dma/dw-edma, GPL-2.0. Reference for the registers of the DesignWare eDMA and the order in which they are set.

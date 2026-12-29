@@ -348,6 +348,7 @@ fn nothing_else_while_a_bulk_read_waits() {
     assert_eq!(bridge.read(DRAM, &mut out), Err(Error::Busy));
     assert_eq!(bridge.dma_read(DRAM, &mut out), Err(Error::Busy));
     assert_eq!(bridge.dma_write(DRAM, &payload), Err(Error::Busy));
+    assert_eq!(bridge.take_over(), Err(Error::Busy));
     assert_eq!(bridge.sram_read_finish(foreign, &mut out), Err(Error::InvalidArgument));
     assert_eq!(model.lock().log.len(), n);
     {

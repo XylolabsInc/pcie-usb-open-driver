@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
-use crate::bridge::{BULK_IN, BULK_OUT, UsbSpeed};
+use crate::bridge::{ACTIVE, BULK_IN, BULK_OUT, UsbSpeed};
 use crate::{Bridge, Error, Result, Setup, Ticket, Transport};
 use nusb::transfer::{Buffer, Bulk, Completion, ControlIn, ControlOut, ControlType, In, Out, Recipient, TransferError};
 use nusb::{DeviceInfo, Endpoint, ErrorKind, Interface, MaybeFuture, Speed};
@@ -319,17 +319,17 @@ impl Bridge {
             speed => speed <= UsbSpeed::High,
         };
         let mut usb = Usb { pipes: None, device, spare_in: None, spare_out: None, tickets: 0, _lock: lock };
-        // A program that ended inside a bulk transfer leaves the engine active (C450). SET_CONFIGURATION would then
+        // A program that ended inside a bulk transfer leaves the engine active. SET_CONFIGURATION would then
         // reset the PCIe bridge, so leave such a dock alone.
         let mut active = [0];
-        let setup = Setup { kind: 0xc0, request: 0xe4, value: 0xc450, index: 0 };
+        let setup = Setup { kind: 0xc0, request: 0xe4, value: ACTIVE, index: 0 };
         if usb.control_in(setup, &mut active, STANDARD)? != 1 || active[0] != 0 {
             return Err(Error::Io);
         }
         usb.claim()?;
         let mut bridge = Self::with_transport(usb, usb2);
-        // The claim keeps other programs out, so a stream that is still armed belongs to a program that has ended.
-        bridge.cancel_stream()?;
+        // The claim keeps other programs out, so what is left of a stream belongs to a program that has ended.
+        bridge.take_over()?;
         bridge.describe(product, speed);
         Ok(bridge)
     }

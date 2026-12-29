@@ -9,6 +9,9 @@ longer needs libusb. The Python model and the Python versions of `xbctl` and the
 After a failed bulk transfer or stream, the library refuses further ones with `Error::Stopped` (`-EIO` in C), as in v0.1.0. The dock
 then has to be switched off and on.
 
+Opening a dock now also drops the packet that a killed program left in the middle of a read. Before, the next read started with
+it, and its data was shifted without an error.
+
 Changes for C programs:
 
 - A transport that calls back into the same `xb` gets `-EDEADLK`.

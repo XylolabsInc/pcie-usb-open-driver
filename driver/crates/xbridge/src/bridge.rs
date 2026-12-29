@@ -8,6 +8,10 @@ pub(crate) const BULK_OUT: u8 = 0x02;
 pub(crate) const BULK_IN: u8 = 0x81;
 const TO_HOST: u8 = 0xc0;
 const TO_DOCK: u8 = 0x40;
+/// Not 0 while a transfer between USB and the buffer is active.
+pub(crate) const ACTIVE: u16 = 0xc450;
+/// Bulk endpoint to the host; a 1 drops the packet that waits there.
+const ENDPOINT_IN: u16 = 0x9094;
 /// Most bytes of one bulk transfer of a stream.
 const STREAM: usize = 0x4_0000;
 
@@ -277,6 +281,26 @@ impl Bridge {
         self.send(Packet::MemoryWrite as u8, 15, 1, 0, 0)
     }
 
+    /// Clear what a program that ended in the middle of a stream has left in the dock: the stream itself, and a packet
+    /// for the host that would come first in the next read. [`open`](Self::open) does it, a session on a transport of
+    /// your own does not.
+    ///
+    /// Fails with [`Error::Io`] and clears nothing if a transfer between USB and the buffer is still active. Only
+    /// switching the dock off and on ends that one.
+    pub fn take_over(&mut self) -> Result<()> {
+        if self.waiting.is_some() {
+            return Err(Error::Busy);
+        }
+        let mut active = [0];
+        self.xdata_read(0, ACTIVE, &mut active)?;
+        if active[0] != 0 {
+            return Err(Error::Io);
+        }
+        self.cancel_stream()?;
+        // SET_INTERFACE would clear the endpoint too, but it can reset the PCIe bridge.
+        self.xdata_write(0, ENDPOINT_IN, &[1])
+    }
+
     fn check_stream(&self, address: u64, size: usize) -> Result<()> {
         if address % 4 != 0 || !size.is_multiple_of(4) || address.checked_add(size as u64).is_none() {
             return Err(Error::InvalidArgument);
@@ -303,6 +327,8 @@ impl Bridge {
     /// [`read32`](Self::read32) on it first.
     pub fn read(&mut self, address: u64, data: &mut [u8]) -> Result<()> {
         self.check_stream(address, data.len())?;
+        // The data would end up in the read that waits.
+        self.check_waiting()?;
         let mut at = address;
         let result = data.chunks_mut(STREAM).try_for_each(|part| {
             self.send(Packet::MemoryRead as u8, 15, 2, at, (part.len() / 4) as u32)?;
@@ -316,8 +342,6 @@ impl Bridge {
     /// Write memory as a stream of 4-byte packets.
     pub fn write(&mut self, address: u64, data: &[u8]) -> Result<()> {
         self.check_stream(address, data.len())?;
-        // The data would end up in the read that waits.
-        self.check_waiting()?;
         let mut at = address;
         let result = data.chunks(STREAM).try_for_each(|part| {
             self.send(Packet::MemoryWrite as u8, 15, 1, at, (part.len() / 4) as u32)?;

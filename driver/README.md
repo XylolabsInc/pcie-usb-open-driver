@@ -117,6 +117,9 @@ A bulk transfer that failed, or a program that was killed in the middle of one, 
 Switch the dock off and on before you go on, also if a new session opens without an error. If the dock still reports an
 armed transfer, opening it fails with `Error::Io`.
 
+A stream that a killed program left behind is ended when the dock is opened. Its last packet is dropped too, which v0.1.0
+didn't do: the next read then started with that packet.
+
 After a failed bulk transfer or stream, the library refuses more of both in that session with
 `Error::Stopped`. Switch the dock off and on, then open it again.
 
