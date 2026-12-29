@@ -73,11 +73,14 @@ impl Queue {
         }
     }
 
+    /// While a command without an answer may still run, its data in the buffer must stay as it is.
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.stopped { Err(Error::Stopped) } else { Ok(()) }
+    }
+
     /// Bring the commands into the buffer of the dock.
     pub(crate) fn publish(&mut self, device: &mut Device) -> Result<()> {
-        if self.stopped {
-            return Err(Error::Stopped);
-        }
+        self.check()?;
         Ok(device.bridge().sram_write(self.place.commands, &self.commands)?)
     }
 

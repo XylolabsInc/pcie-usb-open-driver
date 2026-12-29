@@ -75,6 +75,8 @@ pub struct Nvme<'d> {
     limit: Duration,
     admin: Queue,
     transfers: Option<Queue>,
+    /// The controller has seen commands to create the I/O queues. A second time would be a mistake.
+    creating: bool,
     running: bool,
 }
 
@@ -101,6 +103,7 @@ impl<'d> Driver<'d> for Nvme<'d> {
             limit: Duration::from_millis(u64::from(low >> 24) * 500 + 1000),
             admin: Queue::new(0, 2, Place { commands: ADMIN, completions: SYS_XDATA }),
             transfers: None,
+            creating: false,
             running: true,
         };
         // From here on, drop turns the controller off if something fails.
@@ -161,7 +164,7 @@ impl<'d> Nvme<'d> {
             return Ok(());
         }
         let mut result = Ok(());
-        if self.transfers.take().is_some() {
+        if self.transfers.take().is_some() || self.creating {
             result = self.device.write32(0, CC, ENABLE | SHUTDOWN).map_err(Error::from);
             result = result.and_then(|()| self.state("the controller does not shut down", |s| Ok(s >> 2 & 3 == 2)));
         }
@@ -180,6 +183,7 @@ impl<'d> Nvme<'d> {
 
     /// Run an identify command and fetch the answer.
     fn identify(&mut self, command: Command) -> Result<[u8; PAGE]> {
+        self.admin.check()?;
         let mut answer = [0; PAGE];
         self.device.bridge().sram_write(ANSWER, &answer)?;
         self.admin(command.data(SRAM_BASE + ANSWER as u64, 0))?;
@@ -202,6 +206,9 @@ impl<'d> Nvme<'d> {
                 pages.extend((disk::DATA_BASE + (page * PAGE) as u64).to_le_bytes());
             }
             self.device.bridge().sram_write(PAGES, &pages)?;
+            if std::mem::replace(&mut self.creating, true) {
+                return Err(Error::Stopped);
+            }
             self.admin(Command::one_queue_pair())?;
             self.admin(Command::create_completion_queue(CQ_BASE, queue::COMPLETIONS))?;
             self.admin(Command::create_submission_queue(SRAM_BASE + COMMANDS as u64, queue.entries()))?;

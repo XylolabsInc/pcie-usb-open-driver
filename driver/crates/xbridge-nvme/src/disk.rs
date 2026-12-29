@@ -135,6 +135,7 @@ impl<'n, 'd> Disk<'n, 'd> {
         let largest = self.largest();
         let mut first = first;
         for part in data.chunks(HALF.min(ROUND * largest)) {
+            self.queue().check()?;
             self.nvme.device.bridge().sram_write(DATA, part)?;
             let mut round = Vec::with_capacity(ROUND);
             for (piece, offset) in part.chunks(largest).zip((0..).step_by(largest)) {

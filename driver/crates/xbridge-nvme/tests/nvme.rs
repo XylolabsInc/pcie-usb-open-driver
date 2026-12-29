@@ -170,6 +170,22 @@ fn commands_behind_a_failed_one_never_run() {
 }
 
 #[test]
+fn nothing_touches_the_data_of_a_command_without_an_answer() {
+    let model = Model::nvme_disk(content());
+    let mut device = device(&model);
+    let mut nvme = Nvme::attach(&mut device).unwrap();
+    let mut disk = nvme.disk(1).unwrap();
+    disk.allow_writes();
+    model.lock().faults.nvme_silent = true;
+    assert_eq!(disk.write(0, &[1; BLOCK]), Err(Error::Timeout("no completion")));
+    let before = model.lock().sram.clone();
+    assert_eq!(disk.write(0, &[2; BLOCK]), Err(Error::Stopped));
+    assert_eq!(disk.read(0, &mut [0; BLOCK]), Err(Error::Stopped));
+    assert_eq!(disk.flush(), Err(Error::Stopped));
+    assert!(model.lock().sram == before);
+}
+
+#[test]
 fn a_controller_with_short_queues_has_no_disk() {
     let mut device = device(&Model::nvme());
     let mut nvme = Nvme::attach(&mut device).unwrap();
