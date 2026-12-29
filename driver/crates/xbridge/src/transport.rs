@@ -38,6 +38,7 @@ pub trait Transport: Send {
     fn submit_in(&mut self, endpoint: u8, len: usize, timeout: Duration) -> Result<Ticket>;
     /// Wait for the transfer, or cancel it when the time is up. Writes to `data` only if all of it arrived.
     fn finish_in(&mut self, ticket: Ticket, data: &mut [u8], timeout: Duration) -> Result<usize>;
-    /// Cancel the transfer. Returns when it is over.
+    /// Cancel the transfer. Returns when it is over, or after a few seconds if the system does not end it. The session
+    /// starts no other bulk transfer after it.
     fn cancel_in(&mut self, ticket: Ticket);
 }

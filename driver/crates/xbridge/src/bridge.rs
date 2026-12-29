@@ -286,11 +286,15 @@ impl Bridge {
     /// your own does not.
     ///
     /// Fails with [`Error::Io`] and clears nothing if a transfer between USB and the buffer is still active. Only
-    /// switching the dock off and on ends that one.
+    /// switching the dock off and on ends that one. After any error the session takes no more transfers.
     pub fn take_over(&mut self) -> Result<()> {
         if self.waiting.is_some() {
             return Err(Error::Busy);
         }
+        self.clear_leftovers().map_err(|e| self.stop(e))
+    }
+
+    fn clear_leftovers(&mut self) -> Result<()> {
         let mut active = [0];
         self.xdata_read(0, ACTIVE, &mut active)?;
         if active[0] != 0 {
@@ -299,6 +303,12 @@ impl Bridge {
         self.cancel_stream()?;
         // SET_INTERFACE would clear the endpoint too, but it can reset the PCIe bridge.
         self.xdata_write(0, ENDPOINT_IN, &[1])
+    }
+
+    /// Take no more streams and bulk transfers in this session. For a driver whose device may still read or write the
+    /// buffer and cannot be stopped, so that nobody puts other data there.
+    pub fn stop_transfers(&mut self) {
+        self.transfers = Transfers::None;
     }
 
     fn check_stream(&self, address: u64, size: usize) -> Result<()> {

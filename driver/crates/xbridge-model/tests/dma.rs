@@ -360,3 +360,13 @@ fn nothing_else_while_a_bulk_read_waits() {
     assert_eq!(out.as_slice(), payload.as_slice());
     bridge.sram_write(HALF, &payload).unwrap();
 }
+
+#[test]
+fn a_short_read_into_a_short_buffer_is_an_error() {
+    let (model, mut device, _) = setup(4);
+    let read = device.bridge().sram_read_start(0, 512).unwrap();
+    model.lock().faults.short_in_next = true;
+    assert_eq!(device.bridge().sram_read_finish(read, &mut [0; 511]), Err(Error::Io));
+    assert_eq!(model.lock().pending(), 0);
+    assert_eq!(device.bridge().sram_write(0, &[0; 512]), Err(Error::Stopped));
+}

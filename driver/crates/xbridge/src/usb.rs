@@ -14,6 +14,8 @@ use std::time::Duration;
 const VENDOR: u16 = 0x3801;
 const PRODUCT: u16 = 0x0001;
 const STANDARD: Duration = Duration::from_secs(1);
+/// For the system to end a canceled transfer.
+const CANCEL: Duration = Duration::from_secs(5);
 
 /// Place of a dock on USB, written as BUS:ADDRESS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -155,18 +157,14 @@ impl Usb {
     }
 }
 
-/// Wait for the only transfer of an endpoint, or cancel it when the time is up.
-fn finish<D: nusb::transfer::EndpointDirection>(pipe: &mut Endpoint<Bulk, D>, timeout: Duration) -> Completion {
+/// Wait for the only transfer of an endpoint, or cancel it when the time is up. An error means that the system has not
+/// ended it even then; it and its buffer stay with the endpoint, and the session takes no other.
+fn finish<D: nusb::transfer::EndpointDirection>(pipe: &mut Endpoint<Bulk, D>, timeout: Duration) -> Result<Completion> {
     if let Some(done) = pipe.wait_next_complete(timeout) {
-        return done;
+        return Ok(done);
     }
     pipe.cancel_all();
-    loop {
-        // The transfer and its buffer stay with the system until it reports the end.
-        if let Some(done) = pipe.wait_next_complete(STANDARD) {
-            return done;
-        }
-    }
+    pipe.wait_next_complete(CANCEL).ok_or(Error::Timeout)
 }
 
 /// A buffer for `len` bytes: the one from the last transfer if it is large enough.
@@ -217,7 +215,7 @@ impl Transport for Usb {
         let mut buffer = buffer(spare, pipe, data.len());
         buffer.extend_from_slice(data);
         pipe.submit(buffer);
-        let done = finish(pipe, timeout);
+        let done = finish(pipe, timeout)?;
         self.spare_out = Some(done.buffer);
         done.status.map_err(transfer_error)?;
         Ok(done.actual_len)
@@ -244,7 +242,7 @@ impl Transport for Usb {
     }
 
     fn finish_in(&mut self, _ticket: Ticket, data: &mut [u8], timeout: Duration) -> Result<usize> {
-        let done = finish(&mut self.pipes()?.bulk_in, timeout);
+        let done = finish(&mut self.pipes()?.bulk_in, timeout)?;
         if done.status.is_ok() && done.actual_len == data.len() {
             data.copy_from_slice(&done.buffer[..data.len()]);
         }
@@ -256,7 +254,7 @@ impl Transport for Usb {
     fn cancel_in(&mut self, _ticket: Ticket) {
         if let Ok(pipes) = self.pipes() {
             pipes.bulk_in.cancel_all();
-            self.spare_in = Some(finish(&mut pipes.bulk_in, STANDARD).buffer);
+            self.spare_in = finish(&mut pipes.bulk_in, Duration::ZERO).ok().map(|done| done.buffer);
         }
     }
 }

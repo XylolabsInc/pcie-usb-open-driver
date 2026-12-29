@@ -337,6 +337,7 @@ fn a_dock_with_an_active_transfer_is_left_alone() {
     let n = model.lock().log.len();
     assert_eq!(bridge.take_over(), Err(Error::Io));
     assert_eq!(model.lock().log.len(), n + 1);
+    assert_eq!(bridge.read(DRAM, &mut [0; 4]), Err(Error::Stopped));
 }
 
 #[test]

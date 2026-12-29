@@ -11,21 +11,24 @@ use std::time::Duration;
 #[must_use = "the dock stays armed until the read is finished"]
 pub struct BulkRead {
     ticket: Ticket,
+    size: usize,
     /// Different for every read of every session.
     number: u64,
 }
 
+/// Whole sectors from the start of a slot, at most one half.
+fn check_part(offset: usize, size: usize) -> Result<()> {
+    let fits = offset.is_multiple_of(SLOT)
+        && (1..=HALF).contains(&size)
+        && size.is_multiple_of(SECTOR)
+        && offset < SRAM_SIZE
+        && size <= SRAM_SIZE - offset;
+    if fits { Ok(()) } else { Err(Error::InvalidArgument) }
+}
+
 impl Bridge {
-    /// Arm a bulk transfer between USB and the buffer.
+    /// Arm a bulk transfer between USB and a part of the buffer that [`check_part`] has let through.
     pub(crate) fn arm(&mut self, to_host: bool, offset: usize, size: usize) -> Result<()> {
-        if !offset.is_multiple_of(SLOT)
-            || size == 0
-            || !size.is_multiple_of(SECTOR)
-            || offset >= SRAM_SIZE
-            || size > SRAM_SIZE - offset
-        {
-            return Err(Error::InvalidArgument);
-        }
         let direction = if to_host { 0x8000 } else { 0 };
         let slots = size.div_ceil(SLOT);
         self.control_out(0xf2, (size / SECTOR) as u16 | direction, ((offset / SLOT) | (slots << 8)) as u16, &[])
@@ -37,15 +40,7 @@ impl Bridge {
 
     /// Fill the buffer. `offset` is a multiple of [`SLOT`], the size a multiple of [`SECTOR`] and at most [`HALF`].
     pub fn sram_write(&mut self, offset: usize, data: &[u8]) -> Result<()> {
-        if data.len() > HALF
-            || data.is_empty()
-            || !data.len().is_multiple_of(SECTOR)
-            || !offset.is_multiple_of(SLOT)
-            || offset >= SRAM_SIZE
-            || data.len() > SRAM_SIZE - offset
-        {
-            return Err(Error::InvalidArgument);
-        }
+        check_part(offset, data.len())?;
         self.check_transfers()?;
         // A failed transfer can stay armed in the dock, so this session takes no other.
         self.arm(false, offset, data.len()).and_then(|()| self.bulk_out(data)).map_err(|e| self.stop(e))
@@ -55,33 +50,37 @@ impl Bridge {
     /// [`CQ_BASE`](crate::CQ_BASE) + 12, which sends the data to the host.
     ///
     /// Until the read is finished or canceled, every other bulk transfer and every stream from the device ends in
-    /// [`Error::Busy`], and nothing is sent.
+    /// [`Error::Busy`], and nothing is sent. [`write`](Self::write) still works, for the registers that start the device.
+    /// Don't use it once the device can end the read: whether the dock keeps the two apart is not known.
     pub fn sram_read_start(&mut self, offset: usize, size: usize) -> Result<BulkRead> {
         if size > HALF {
             return Err(Error::InvalidArgument);
         }
         self.check_transfers()?;
-        let armed = self.arm(true, offset, size);
-        if armed == Err(Error::InvalidArgument) {
-            return Err(Error::InvalidArgument);
-        }
+        check_part(offset, size)?;
         let limit = self.limit();
-        armed
+        self.arm(true, offset, size)
             .and_then(|()| self.io.submit_in(BULK_IN, size, limit))
             .map(|ticket| {
                 static NEXT: AtomicU64 = AtomicU64::new(1);
                 let number = NEXT.fetch_add(1, Ordering::Relaxed);
                 self.waiting = Some(number);
-                BulkRead { ticket, number }
+                BulkRead { ticket, size, number }
             })
             .map_err(|e| self.stop(e))
     }
 
-    /// Wait for the data of a bulk read. The time limit runs from here on. `data` has the size of the start.
-    /// [`Error::InvalidArgument`] if the read belongs to another session.
+    /// Wait for the data of a bulk read. The time limit runs from here on. `data` has the size of the start;
+    /// with any other the read is canceled and [`Error::Io`] comes back.
+    ///
+    /// [`Error::InvalidArgument`] if the read belongs to another session. That one then stays busy until it is closed.
     pub fn sram_read_finish(&mut self, read: BulkRead, data: &mut [u8]) -> Result<()> {
         if self.waiting != Some(read.number) {
             return Err(Error::InvalidArgument);
+        }
+        if read.size != data.len() {
+            self.sram_read_cancel(read);
+            return Err(Error::Io);
         }
         self.waiting = None;
         let limit = self.limit();

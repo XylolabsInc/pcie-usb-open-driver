@@ -104,7 +104,9 @@ From device to host:
 2. The device writes the data into the buffer and then a zero word to `0x82200C`. That word sends the data on its way.
 3. The host collects them with `sram_read_finish`.
 
-Until then, other bulk transfers and `read` return `Error::Busy`. Single packets and `write` go on working.
+Until then, other bulk transfers and `read` return `Error::Busy`. Single packets and `write` go on
+working, for the registers that start the device. Don't call `write` once the device can end the read: whether the dock keeps
+the two apart is not known.
 
 The device needs `bus_master(true)` for this. Turn it off again when you are done. How you start a copy depends
 on the device; for a DesignWare eDMA, `dma_configure`, `dma_write` and `dma_read`
