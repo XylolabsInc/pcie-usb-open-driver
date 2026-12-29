@@ -2,7 +2,7 @@ Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 
 pcie-usb-open-driver is licensed under GPL-2.0-only, see LICENSE.
 
-It works with the following software, none of which is included:
+It works with the following software, none of which is in this repository:
 
 * tinygrad/asm2464pd-firmware, https://github.com/tinygrad/asm2464pd-firmware, commit
   2315eb104397b43255059c4e80aba60ef21984b9. It has no license. The interface between this driver and that firmware was read in
@@ -17,4 +17,6 @@ It works with the following software, none of which is included:
 * tinygrad, https://github.com/tinygrad/tinygrad, MIT, Copyright (c) 2024, the tiny corp. Reference for bus numbers,
   bridge windows and the use of the dock's buffer.
 * Linux drivers/dma/dw-edma, GPL-2.0. Reference for the registers of the DesignWare eDMA and the order in which they are set.
-* libusb 1.0, https://libusb.info, LGPL-2.1-or-later, linked dynamically.
+* nusb, https://github.com/kevinmehall/nusb, Apache-2.0 OR MIT, used under MIT. Copyright (c) the nusb contributors.
+* lexopt, https://github.com/blyxxyz/lexopt, MIT, and libc, https://github.com/rust-lang/libc, MIT OR Apache-2.0. Cargo.lock lists
+  the versions and what these crates need themselves.

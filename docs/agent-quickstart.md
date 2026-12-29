@@ -21,24 +21,22 @@ Start it in an empty folder.
 
 ## Steps
 
-On a ready Linux or macOS machine, the first two lines print nothing and the third prints `python-ok`:
+On a ready Linux or macOS machine, the first line prints nothing and the second a version from 1.89 on:
 
 ```sh
-for c in git make cc pkg-config python3; do command -v "$c" >/dev/null || echo "missing $c"; done
-pkg-config --exists libusb-1.0 || echo "missing libusb"
-python3 -c 'import sys; print("python-ok" if sys.version_info >= (3, 12) else "need Python 3.12 or newer")'
+for c in git cc cargo; do command -v "$c" >/dev/null || echo "missing $c"; done
+rustc --version
 ```
 
-What is missing comes with `sudo apt install build-essential git pkg-config python3 libusb-1.0-0-dev` on Debian or Ubuntu, and with
-`brew install libusb pkgconf python` on macOS.
+`git` and `cc` come with `sudo apt install build-essential git` on Debian or Ubuntu, and with `xcode-select --install` on
+macOS. Rust comes from [rustup.rs](https://rustup.rs).
 
-Build the library and read a modeled NVMe drive:
+Build the driver and read a modeled NVMe drive:
 
 ```sh
 git clone https://github.com/XylolabsInc/pcie-usb-open-driver.git
 cd pcie-usb-open-driver
-make -C driver
-driver/examples/nvme_identify.py --emulator
+cargo run --example nvme_identify -- --emulator
 ```
 
 ```text
@@ -51,15 +49,16 @@ namespaces 1
 
 ## What to ask for next
 
-- "Run all tests." `driver/ci/test.sh` prints `OK` after the tests and then the state of the modeled dock.
+- "Run all tests." `cargo test --workspace` needs nothing else. `driver/ci/test.sh` also checks the format, clippy and the C and Python
+  interface; it needs `make` and Python 3.12.
 - "List my docks and show the config space of the card." This needs a dock with the open firmware.
-- "Write a driver for my card." [driver/README.md](../driver/README.md) explains the API, [AGENTS.md](../AGENTS.md) the rules for the code.
+- "Write a driver for my card." [driver/README.md](../driver/README.md) explains the trait for drivers and the API, [AGENTS.md](../AGENTS.md) the rules for the code.
 
 ## Common failures
 
 | Message | What to do |
 | --- | --- |
 | `no dock with the open firmware` | check the cable and that `lsusb` shows `3801:0001`; a dock with stock firmware isn't found |
-| `Permission denied` | add the [udev rule](../driver/README.md#access-without-root) |
+| `permission denied` | add the [udev rule](../driver/README.md#access-without-root) |
 | `no link` | switch the dock off, put the card in, switch it on |
-| `Input/output error` when a dock is opened | a bulk transfer is still armed: ask the user to switch the dock off and on |
+| `input/output error` when a dock is opened | a bulk transfer is still armed: ask the user to switch the dock off and on |

@@ -3,62 +3,85 @@
 
 # Driver library
 
-`libxbridge` is a C17 library on libusb. [include/xbridge.h](include/xbridge.h) is its interface, and
-[python/xbridge.py](python/xbridge.py) binds it for Python 3.12 or newer.
+The library is the crate [xbridge](crates/xbridge). It is not on crates.io, so name the repository in your `Cargo.toml`:
 
-```sh
-make -C driver          # builds into driver/build; BUILD=DIR changes that
-driver/ci/test.sh       # builds and tests against the software model
+```toml
+[dependencies]
+xbridge = { git = "https://github.com/XylolabsInc/pcie-usb-open-driver" }
+
+[dev-dependencies]
+xbridge-model = { git = "https://github.com/XylolabsInc/pcie-usb-open-driver" }
 ```
 
-If you build elsewhere, set `XBRIDGE_LIBRARY` to the path of the library for the Python programs. `WITH_USB=0` builds
-without libusb, for the model only.
+`cargo doc --open` in this repository shows the whole interface.
 
 | Directory | |
 | --- | --- |
-| `usb/`, `asm24/` | USB transfers, one program per dock; the requests of the dock's firmware |
-| `pcie/` | config space, bridges, BARs, capabilities, bus mastering |
-| `sram/` | the 512 KiB buffer in the dock |
-| `dwdma/` | copies with a DesignWare eDMA inside the device |
-| `python/`, `tools/`, `examples/` | binding, `xbctl`, examples |
-| `emulator/`, `tests/` | software model of the dock with a made-up device and an NVMe controller |
+| `crates/xbridge/` | USB, PCIe packets, config space, BARs, the dock's buffer, copies with a DesignWare eDMA |
+| `crates/xbridge-model/` | software model of the dock with a made-up device or an NVMe controller |
+| `crates/xbridge-nvme/` | NVMe driver |
+| `crates/xbctl/` | the command line tool `xbctl` and the examples |
+| `crates/xbridge-capi/`, `include/`, `python/` | the library for C and Python programs |
+| `compare/` | comparison with version 0.1.0, which was in C |
 
 ## A first program
 
-```python
-import sys
-sys.path.insert(0, "driver/python")
-from xbridge import Bridge, docks
+```rust
+use xbridge::{Bridge, Device, Error};
 
-with Bridge(device=docks()[0]) as b:
-    bars = b.setup()                      # finds the device and gives its BARs addresses
-    print(hex(b.cfg_read(0)))             # device and vendor ID
-    print(hex(b.read32(bars[0].address))) # first register of BAR0
+fn main() -> xbridge::Result<()> {
+    let dock = xbridge::docks()?.into_iter().next().ok_or(Error::NoDevice)?;
+    let mut device = Device::find(Bridge::open(dock)?)?;
+    device.setup()?; // gives the BARs addresses
+    println!("{} {:08x}", device.id(), device.read32(0, 0)?); // IDs and the first register of BAR0
+    Ok(())
+}
 ```
 
 `setup()` assigns new addresses. If another program has already set the device up, `map()` keeps them. The link has to
 be up first: `xbctl info` shows `"ltssm": "78"`. If it isn't, `xbctl up` resets the card and tries again.
 
-Three examples go further. Each takes `-d BUS:ADDRESS` or `--emulator`.
+The examples go further. Each takes `-d BUS:ADDRESS` or `--emulator`.
 
 | Example | |
 | --- | --- |
-| [config_space.py](examples/config_space.py) | bridges, IDs, link speed, capabilities, BARs, dump of the config space |
-| [bar.py](examples/bar.py) | dump of a part of a BAR |
-| [nvme_identify.py](examples/nvme_identify.py) | resets an NVMe controller and asks for its identify data; the queues are in the dock |
+| [config_space](crates/xbctl/examples/config_space.rs) | bridges, IDs, link speed, capabilities, BARs, dump of the config space |
+| [bar](crates/xbctl/examples/bar.rs) | dump of a part of a BAR |
+| [nvme_identify](crates/xbctl/examples/nvme_identify.rs) | asks an NVMe controller for its identify data |
+| [nvme_read](crates/xbctl/examples/nvme_read.rs) | dump of blocks of an NVMe drive |
+
+## A driver for your device
+
+A driver implements the trait `Driver`: `matches` looks at the IDs, `start` brings the device into operation and `stop`
+brings it to rest. `YourDriver::attach(&mut device)` calls the first two. The driver keeps the `Device` as long as it runs.
+
+[xbridge-nvme](crates/xbridge-nvme/src) is a complete one:
+
+```rust
+let mut nvme = Nvme::attach(&mut device)?;
+let mut disk = nvme.disk(1)?;
+let mut data = vec![0; 8 * disk.block_size()];
+disk.read(0, &mut data)?;
+nvme.stop()?;
+```
+
+`disk.write` returns `Error::ReadOnly` until the program has called `disk.allow_writes()`.
+
+For tests, `Bridge::with_transport(Model::new(), false)` opens a session with the software model. The model lists every
+wrong access in `errors`.
 
 ## Registers
 
-`xb_tlp` (`read32`, `write32`) sends one packet. A read waits for the answer and ends with an error if none comes. A memory
+`read32` and `write32` send one packet. A read waits for the answer and ends with an error if none comes. A memory
 write has no answer in PCIe, so a write to a wrong address looks like a success.
 
-`xb_mem_read` and `xb_mem_write` (`read`, `write`) stream 4-byte packets and are much faster for larger blocks. They have
+`read` and `write` stream 4-byte packets and are much faster for larger blocks. They have
 no time limit in the dock: an address that never answers can hang it until you switch it off. Try a new address with
 `read32` first.
 
 The bridges pass on 32-bit addresses from `0x10000000` and 64-bit prefetchable ones from 32 to 64 GiB. A device whose BARs
-don't fit gets `ERANGE`, for example a GPU with a BAR of 32 GiB and a second 64-bit prefetchable one. I/O BARs are listed but get no
-address. The driver finds devices behind up to four bridges, two of which are in the dock.
+don't fit gets `Error::OutOfRange`, for example a GPU with a BAR of 32 GiB and a second 64-bit prefetchable
+one. I/O BARs are listed but get no address. The library finds devices behind up to four bridges, two of which are in the dock.
 
 Memory packets always have the header for 64-bit addresses, also below 4 GiB, where PCIe asks for the short one. Some
 devices, such as an FPGA with a core of its own, may refuse them there.
@@ -70,33 +93,52 @@ PCIe address `0x200000`.
 
 From host to device:
 
-1. The host fills up to 256 KiB with `xb_sram_write`.
+1. The host fills up to 256 KiB with `sram_write`.
 2. The device reads them from `0x200000` plus the offset, with its own DMA engine, and signals that it is done.
 
 While it reads one half, the host can fill the other.
 
 From device to host:
 
-1. The host arms the transfer with `xb_sram_read_start`.
+1. The host arms the transfer with `sram_read_start`.
 2. The device writes the data into the buffer and then a zero word to `0x82200C`. That word sends the data on its way.
-3. The host collects them with `xb_sram_read_finish`.
+3. The host collects them with `sram_read_finish`.
 
-The device needs `xb_pcie_master(b, bus, 1)` for this. Turn it off again when you are done. How you start a copy depends
-on the device; for a DesignWare eDMA, `xb_dma_configure` and `xb_dma_copy` do all of it.
+The device needs `bus_master(true)` for this. Turn it off again when you are done. How you start a copy depends
+on the device; for a DesignWare eDMA, `dma_configure`, `dma_write` and `dma_read`
+do all of it.
 
-Without a DMA engine that can write the last word, `xb_xdata_read` at `0xF000` still reads the first 4 KiB of the buffer,
-slowly. The NVMe example does this.
+Without a DMA engine that can write the last word, `xdata_read` at `0xF000` still reads the first 4 KiB of the buffer,
+slowly. The NVMe driver does this with the answers to identify.
 
 A bulk transfer that failed, or a program that was killed in the middle of one, can leave the transfer armed in the dock.
 Switch the dock off and on before you go on, also if a new session opens without an error. If the dock still reports an
-armed transfer, opening it fails with `EIO`.
+armed transfer, opening it fails with `Error::Io`.
 
-After a failed bulk transfer or stream, the library refuses more of both in that session.
+After a failed bulk transfer or stream, the library refuses more of both in that session with
+`Error::Stopped`.
 
 ## Waiting for the device
 
 There are no interrupts. Poll a register of the device, or let it write a word to `0x820800` and wait for that with
-`xb_fence_wait`. The second way saves a round trip through PCIe.
+`fence_wait`. The second way saves a round trip through PCIe.
+
+## C and Python
+
+`make -C driver` builds `libxbridge` into `driver/build`; `BUILD=DIR` changes that, and `WITH_USB=0` leaves the USB code out.
+[include/xbridge.h](include/xbridge.h) has the functions, which return 0 or a negative errno.
+[python/xbridge.py](python/xbridge.py) binds them for Python 3.12 or newer and needs no packages. If you build elsewhere, set
+`XBRIDGE_LIBRARY` to the path of the library.
+
+```python
+import sys
+sys.path.insert(0, "driver/python")
+from xbridge import Bridge, docks
+
+with Bridge(device=docks()[0]) as b:
+    bars = b.setup()
+    print(hex(b.cfg_read(0)), hex(b.read32(bars[0].address)))
+```
 
 ## Access without root
 

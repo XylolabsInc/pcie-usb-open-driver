@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--only-555555" alt="GPL-2.0-only license"></a>
-  <img src="https://img.shields.io/badge/language-C%20%7C%20Python-007ec6" alt="Languages C and Python">
+  <img src="https://img.shields.io/badge/language-Rust-007ec6" alt="Language Rust">
   <a href="driver/README.md"><img src="https://img.shields.io/badge/docs-read-007ec6" alt="Documentation"></a>
 </p>
 
@@ -21,7 +21,10 @@ the dock, a program on Linux or macOS can read and write the config space and BA
 accelerator and move data in bulk. It needs no Thunderbolt, USB4 or kernel driver.
 
 The operating system doesn't see a PCIe device, so its own GPU or NVMe drivers won't attach. You write the device's
-driver on top of this library, in C or Python.
+driver on top of this library, in Rust. An NVMe driver is included. C and Python programs can use the library too.
+
+Version 0.1.0 was written in C. The Rust version sends the same requests in the comparison on the software model, but its USB
+code has never talked to a real dock.
 
 ## Quickstart with agents
 
@@ -33,15 +36,15 @@ Set up https://github.com/XylolabsInc/pcie-usb-open-driver by following its docs
 
 ## Slowstart for humans
 
-You can start without a dock: the repository has a software model of one, with a device in it. On Debian or Ubuntu:
+You can start without a dock: the repository has a software model of one, with a device in it. You need Rust 1.89 or newer from
+[rustup.rs](https://rustup.rs). On Debian or Ubuntu:
 
 ```sh
-sudo apt install -y build-essential git pkg-config python3 libusb-1.0-0-dev
+sudo apt install -y build-essential git
 git clone https://github.com/XylolabsInc/pcie-usb-open-driver.git
 cd pcie-usb-open-driver
-make -C driver
-driver/examples/config_space.py --emulator
-driver/examples/nvme_identify.py --emulator
+cargo run --example config_space -- --emulator
+cargo run --example nvme_identify -- --emulator
 ```
 
 The last command reads the modeled NVMe drive:
@@ -54,7 +57,7 @@ capacity  1000000000000 bytes
 namespaces 1
 ```
 
-On macOS, `brew install libusb pkgconf python` replaces the first line. `driver/ci/test.sh` runs all tests.
+On macOS, `xcode-select --install` replaces the first line. `driver/ci/test.sh` runs all tests.
 
 ## With a dock
 
@@ -72,10 +75,13 @@ If your dock still has its stock firmware, know this before you replace it:
 Put the card in while the dock is off, switch it on and then:
 
 ```sh
-driver/tools/xbctl list                        # prints BUS:ADDRESS, for example 2:3
-driver/tools/xbctl -d 2:3 info                 # "ltssm": "78" means that the link to the card is up
-driver/examples/config_space.py -d 2:3
-driver/examples/bar.py -d 2:3 0 0x0 64         # 64 bytes of BAR0
+cargo build --release --bins --examples
+cd target/release
+./xbctl list                                   # prints BUS:ADDRESS, for example 2:3
+./xbctl -d 2:3 info                            # "ltssm": "78" means that the link to the card is up
+./examples/config_space -d 2:3
+./examples/bar -d 2:3 0 0x0 64                 # 64 bytes of BAR0
+./examples/nvme_read -d 2:3                    # the first block of an NVMe drive
 ```
 
 On Linux, use `sudo` or add the [udev rule](driver/README.md#access-without-root).
@@ -93,9 +99,9 @@ On Linux, use `sudo` or add the [udev rule](driver/README.md#access-without-root
 | Device access to host memory | none: the device reaches the dock's buffer and nothing behind it |
 | Link | PCIe Gen3 x2, brought up by the firmware when the dock starts; `xbctl up` resets the card and does it again |
 
-Developed with an ADT-Link UT3G on a Linux PC.
+Version 0.1.0 was developed with an ADT-Link UT3G on a Linux PC.
 
-[driver/README.md](driver/README.md) explains the API and how to move data with your device.
+[driver/README.md](driver/README.md) explains the API, how to write a driver and how to move data with your device.
 
 ## License
 

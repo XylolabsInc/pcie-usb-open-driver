@@ -5,37 +5,38 @@
 
 Instructions for AI coding agents working in this repository. `CLAUDE.md` is a symlink to this file.
 
-`libxbridge` reaches a PCIe device in an ASM2464PD dock over USB 3, from user space. [README.md](README.md) covers the
+The crate `xbridge` reaches a PCIe device in an ASM2464PD dock over USB 3, from user space. [README.md](README.md) covers the
 dock and its firmware, [driver/README.md](driver/README.md) the API.
 
 ## Layout
 
-All code is in `driver/`: C17 on libusb, and Python 3.12 or newer without packages.
+A Cargo workspace, edition 2024. All code is in `driver/`.
 
 | Path | Content |
 | --- | --- |
-| `include/xbridge.h` | the public interface; `include/internal.h` is shared by the C files only |
-| `usb/`, `asm24/` | USB transfers, one program per dock; the requests of the dock's firmware |
-| `pcie/`, `sram/`, `dwdma/` | config space and BARs; the dock's 512 KiB buffer; copies with a DesignWare eDMA |
-| `python/xbridge.py` | the Python binding |
-| `tools/xbctl`, `examples/` | command line tool and examples |
-| `emulator/`, `tests/` | software model of a dock with a device in it, and the tests that use it |
+| `crates/xbridge/` | the library: `usb.rs` transfers, `bridge.rs` requests of the dock's firmware, `pcie.rs` config space and BARs, `buffer.rs` the 512 KiB buffer, `edma.rs` DesignWare eDMA, `device.rs` the device and the trait for drivers |
+| `crates/xbridge-model/` | software model of a dock with a device in it, and the tests of the library |
+| `crates/xbridge-nvme/` | NVMe driver and its tests |
+| `crates/xbctl/` | command line tool and examples |
+| `crates/xbridge-capi/`, `include/xbridge.h`, `python/xbridge.py` | the same library for C and Python |
+| `compare/` | sends equal requests through version 0.1.0 (C and Python, from the git history) and this one |
 
 ## Build and test
 
 ```sh
-make -C driver                        # builds into driver/build
-driver/ci/test.sh                     # builds and runs every test on the software model
-WITH_USB=0 BUILD=/tmp/xbridge-nousb driver/ci/test.sh   # without libusb
+cargo test --workspace                # the tests on the software model
+driver/ci/test.sh                     # everything: format, clippy, tests, C and Python interface
+driver/compare/compare.sh             # comparison with version 0.1.0; needs the git history, make, a C compiler and Python 3.12
 ```
 
-CI runs both test commands on Linux and macOS. Warnings are errors.
+CI runs both scripts on Linux and macOS. Warnings are errors. The USB code has never talked to a real dock.
 
 ## Rules
 
 - Work with `--emulator`. Commands with `-d BUS:ADDRESS` reach a real dock and card: run them only when the user asks.
 - After a failed bulk transfer or stream, stop. The dock has to be switched off and on before the next one.
-- A change to `include/xbridge.h` also goes into `python/xbridge.py` and [driver/README.md](driver/README.md).
+- A change to `include/xbridge.h` also goes into `crates/xbridge-capi`, `python/xbridge.py` and `ci/link.c`.
+- `unsafe` is only for `crates/xbridge-capi` and `compare/`; the other crates forbid it.
 - Give every new function a test on the software model.
 - Start each source file with the SPDX line and the copyright line of its neighbors.
 - Take no code from tinygrad/asm2464pd-firmware: it has no license. [NOTICE](NOTICE) says what the driver knows from it.
