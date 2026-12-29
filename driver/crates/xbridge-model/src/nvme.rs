@@ -68,6 +68,7 @@ impl Controller {
         require(value.len() == 4, "registers take 4-byte writes here")?;
         let word = get32(value, 0);
         match offset {
+            CC if dock.faults.nvme_stuck => {}
             CC => {
                 if word & 1 != 0 {
                     require(word >> 16 & 15 == 6 && word >> 20 & 15 == 4, "queue entry sizes")?;
@@ -131,6 +132,7 @@ impl Controller {
                 continue;
             }
             let status = match dock.faults.nvme_status {
+                status::OK if pair == 0 && dock.faults.nvme_refuse == Some(entry[0]) => status::INVALID_FIELD,
                 status::OK if pair == 0 => self.admin(dock, &entry)?,
                 status::OK => self.transfer(dock, &entry)?,
                 injected => injected,

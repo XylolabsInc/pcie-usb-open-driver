@@ -10,6 +10,8 @@ pub enum Error {
     Bridge(xbridge::Error),
     /// The controller ended a command with this status: status code in the low byte, its type above.
     Status(u16),
+    /// A completion does not belong to the command that runs.
+    WrongCompletion,
     /// The controller reports a fatal error.
     Fatal,
     /// The controller did not get ready in time.
@@ -35,6 +37,7 @@ impl fmt::Display for Error {
         match self {
             Self::Bridge(error) => error.fmt(f),
             Self::Status(status) => write!(f, "the command failed with status {status:04x}"),
+            Self::WrongCompletion => f.write_str("a completion does not belong to the command that runs"),
             Self::Fatal => f.write_str("the controller reports a fatal error"),
             Self::Timeout(what) | Self::Unsupported(what) => f.write_str(what),
             Self::InvalidRange => f.write_str("not a range of blocks on this disk"),

@@ -75,8 +75,8 @@ pub struct Nvme<'d> {
     limit: Duration,
     admin: Queue,
     transfers: Option<Queue>,
-    /// The controller has seen commands to create the I/O queues. A second time would be a mistake.
-    creating: bool,
+    /// How many of the three commands that make the I/O queues are done. None of them may run twice.
+    created: usize,
     running: bool,
 }
 
@@ -103,7 +103,7 @@ impl<'d> Driver<'d> for Nvme<'d> {
             limit: Duration::from_millis(u64::from(low >> 24) * 500 + 1000),
             admin: Queue::new(0, 2, Place { commands: ADMIN, completions: SYS_XDATA }),
             transfers: None,
-            creating: false,
+            created: 0,
             running: true,
         };
         // From here on, drop turns the controller off if something fails.
@@ -164,11 +164,16 @@ impl<'d> Nvme<'d> {
             return Ok(());
         }
         let mut result = Ok(());
-        if self.transfers.take().is_some() || self.creating {
+        if self.created > 0 {
+            self.transfers = None;
             result = self.device.write32(0, CC, ENABLE | SHUTDOWN).map_err(Error::from);
             result = result.and_then(|()| self.state("the controller does not shut down", |s| Ok(s >> 2 & 3 == 2)));
         }
         let off = self.enable(0);
+        if off.is_err() {
+            // A command may still be alive in the controller and take its data from the buffer later.
+            self.device.bridge().stop_transfers();
+        }
         let master = self.device.bus_master(false).map_err(Error::from);
         result.and(off).and(master)
     }
@@ -206,12 +211,15 @@ impl<'d> Nvme<'d> {
                 pages.extend((disk::DATA_BASE + (page * PAGE) as u64).to_le_bytes());
             }
             self.device.bridge().sram_write(PAGES, &pages)?;
-            if std::mem::replace(&mut self.creating, true) {
-                return Err(Error::Stopped);
+            let steps = [
+                Command::one_queue_pair(),
+                Command::create_completion_queue(CQ_BASE, queue::COMPLETIONS),
+                Command::create_submission_queue(SRAM_BASE + COMMANDS as u64, queue.entries()),
+            ];
+            while let Some(step) = steps.get(self.created) {
+                self.admin(*step)?;
+                self.created += 1;
             }
-            self.admin(Command::one_queue_pair())?;
-            self.admin(Command::create_completion_queue(CQ_BASE, queue::COMPLETIONS))?;
-            self.admin(Command::create_submission_queue(SRAM_BASE + COMMANDS as u64, queue.entries()))?;
             self.transfers = Some(queue);
         }
         Ok(Disk::new(self, namespace))

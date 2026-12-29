@@ -204,3 +204,50 @@ fn a_failed_bulk_read_stops_the_session() {
     nvme.stop().unwrap();
     assert_off(&model);
 }
+
+#[test]
+fn a_controller_that_stays_on_keeps_its_buffer() {
+    let model = Model::nvme_disk(content());
+    let mut device = device(&model);
+    let mut nvme = Nvme::attach(&mut device).unwrap();
+    let mut disk = nvme.disk(1).unwrap();
+    disk.allow_writes();
+    model.lock().faults.nvme_silent = true;
+    assert_eq!(disk.write(0, &[1; BLOCK]), Err(Error::Timeout("no completion")));
+    model.lock().faults.nvme_stuck = true;
+    assert!(nvme.stop().is_err());
+    let before = model.lock().sram.clone();
+    assert_eq!(device.bridge().sram_write(xbridge::HALF, &[2; BLOCK]), Err(xbridge::Error::Stopped));
+    assert!(model.lock().sram == before);
+}
+
+#[test]
+fn an_empty_completion_is_not_a_success() {
+    let model = Model::nvme_disk(content());
+    let mut device = device(&model);
+    let mut nvme = Nvme::attach(&mut device).unwrap();
+    let mut disk = nvme.disk(1).unwrap();
+    disk.allow_writes();
+    disk.write(0, &[1; BLOCK]).unwrap();
+    disk.write(0, &[1; BLOCK]).unwrap();
+    // The third command waits for a phase bit of 0.
+    model.lock().cq[..16].fill(0);
+    model.lock().faults.nvme_silent = true;
+    assert_eq!(disk.write(0, &[1; BLOCK]), Err(Error::WrongCompletion));
+    assert_eq!(disk.write(0, &[2; BLOCK]), Err(Error::Stopped));
+}
+
+#[test]
+fn the_queues_can_be_made_after_a_refusal() {
+    for opcode in [9, 5, 1] {
+        let model = Model::nvme_disk(content());
+        let mut device = device(&model);
+        let mut nvme = Nvme::attach(&mut device).unwrap();
+        model.lock().faults.nvme_refuse = Some(opcode);
+        assert!(matches!(nvme.disk(1), Err(Error::Status(_))));
+        model.lock().faults.nvme_refuse = None;
+        nvme.disk(1).unwrap().read(0, &mut [0; BLOCK]).unwrap();
+        nvme.stop().unwrap();
+        assert_off(&model);
+    }
+}

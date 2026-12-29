@@ -32,6 +32,8 @@ pub(crate) struct Queue {
     next: u32,
     /// Commands put so far, for their numbers.
     put: u16,
+    /// Number of the command that runs.
+    running: u16,
     /// Commands completed so far.
     completed: u32,
     /// A command got no answer.
@@ -42,7 +44,7 @@ impl Queue {
     pub(crate) fn new(number: u64, entries: u32, place: Place) -> Self {
         debug_assert!(entries as usize * Command::SIZE <= SECTOR);
         let commands = [0; SECTOR];
-        Self { number, entries, place, commands, next: 0, put: 0, completed: 0, stopped: false }
+        Self { number, entries, place, commands, next: 0, put: 0, running: 0, completed: 0, stopped: false }
     }
 
     pub(crate) fn entries(&self) -> u32 {
@@ -86,19 +88,33 @@ impl Queue {
 
     /// Start the next command.
     pub(crate) fn ring(&mut self, device: &mut Device, stride: u64) -> Result<()> {
+        let at = self.next as usize * Command::SIZE;
+        self.running = u16::from_le_bytes([self.commands[at + 2], self.commands[at + 3]]);
         self.next = (self.next + 1) % self.entries;
         self.stopped = true;
         Ok(device.write32(0, DOORBELLS + 2 * self.number * stride, self.next)?)
     }
 
-    /// The status of the command that runs, or None if it is not through.
-    fn look(&self, device: &mut Device) -> Result<Option<u16>> {
+    /// The entry for the next completion: queue in word 5, command in word 6, status and phase bit in word 7.
+    fn entry(&self, device: &mut Device) -> Result<[u16; ENTRY / 2]> {
         let mut entries = [0; ENTRY * COMPLETIONS as usize];
         device.bridge().xdata_read(0, self.place.completions, &mut entries)?;
-        let entry = &entries[(self.completed % COMPLETIONS) as usize * ENTRY..][..ENTRY];
+        let entry = &entries[(self.completed % COMPLETIONS) as usize * ENTRY..];
+        Ok(std::array::from_fn(|i| u16::from_le_bytes([entry[2 * i], entry[2 * i + 1]])))
+    }
+
+    /// The status of the command that runs, or None if it is not through.
+    fn look(&self, device: &mut Device) -> Result<Option<u16>> {
         let phase = (self.completed / COMPLETIONS + 1) as u16 & 1;
-        let status = u16::from_le_bytes([entry[14], entry[15]]);
-        Ok((status & 1 == phase).then_some(status >> 1 & 0x7ff))
+        if self.entry(device)?[7] & 1 != phase {
+            return Ok(None);
+        }
+        // The first look may have come while the controller was writing the entry.
+        let entry = self.entry(device)?;
+        if entry[7] & 1 != phase || (u64::from(entry[5]), entry[6]) != (self.number, self.running) {
+            return Err(Error::WrongCompletion);
+        }
+        Ok(Some(entry[7] >> 1 & 0x7ff))
     }
 
     /// Wait for the command and hand its entry back to the controller.

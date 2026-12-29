@@ -109,6 +109,10 @@ pub struct Faults {
     pub missing_bus: Option<u8>,
     /// NVMe status of every command.
     pub nvme_status: u16,
+    /// The NVMe controller refuses the admin command with this opcode.
+    pub nvme_refuse: Option<u8>,
+    /// The state of the NVMe controller stays as it is.
+    pub nvme_stuck: bool,
     /// The NVMe controller never completes a command.
     pub nvme_silent: bool,
 }
