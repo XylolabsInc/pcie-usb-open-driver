@@ -201,9 +201,21 @@ pub unsafe extern "C" fn xb_tlp(b: *mut xb, kind: u8, address: u64, value: *mut 
         0x60 => Packet::MemoryWrite,
         _ => return -EINVAL,
     };
-    let Some(value) = (unsafe { value.as_mut() }) else { return -EINVAL };
-    let size = size as usize;
-    unsafe { with(b, |bridge| bridge.packet(packet, address, *value, size).map(|answer| *value = answer)) }
+    if value.is_null() {
+        return -EINVAL;
+    }
+    // Only a write reads the word, and only a read changes it.
+    let writes = packet.writes();
+    unsafe {
+        with(b, |bridge| {
+            let word = if writes { value.read() } else { 0 };
+            let answer = bridge.packet(packet, address, word, size as usize)?;
+            if !writes {
+                value.write(answer);
+            }
+            Ok(())
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -231,10 +243,12 @@ pub unsafe extern "C" fn xb_cfg_read(
     size: c_uint,
     value: *mut u32,
 ) -> c_int {
-    let Some(value) = (unsafe { value.as_mut() }) else { return -EINVAL };
+    if value.is_null() {
+        return -EINVAL;
+    }
     unsafe {
         with(b, |bridge| {
-            *value = bridge.config_read(function(bus, dev, fun)?, register, size as usize)?;
+            value.write(bridge.config_read(function(bus, dev, fun)?, register, size as usize)?);
             Ok(())
         })
     }
@@ -260,10 +274,12 @@ pub unsafe extern "C" fn xb_pcie_route(b: *mut xb, endpoint: c_uint) -> c_int {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xb_pcie_find(b: *mut xb, endpoint: *mut c_uint) -> c_int {
-    let Some(endpoint) = (unsafe { endpoint.as_mut() }) else { return -EINVAL };
+    if endpoint.is_null() {
+        return -EINVAL;
+    }
     unsafe {
         with(b, |bridge| {
-            *endpoint = bridge.pcie_find()?.into();
+            endpoint.write(bridge.pcie_find()?.into());
             Ok(())
         })
     }
@@ -287,10 +303,12 @@ impl From<Bar> for xb_bar {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xb_pcie_bars(b: *mut xb, number: c_uint, bars: *mut [xb_bar; 6]) -> c_int {
-    let Some(bars) = (unsafe { bars.as_mut() }) else { return -EINVAL };
+    if bars.is_null() {
+        return -EINVAL;
+    }
     unsafe {
         with(b, |bridge| {
-            *bars = bridge.pcie_bars(bus(number)?)?.map(xb_bar::from);
+            bars.write(bridge.pcie_bars(bus(number)?)?.map(xb_bar::from));
             Ok(())
         })
     }
@@ -333,16 +351,18 @@ pub unsafe extern "C" fn xb_pcie_capability(
     extended: c_int,
     offset: *mut c_uint,
 ) -> c_int {
-    let (Some(offset), false) = (unsafe { offset.as_mut() }, b.is_null()) else { return -EINVAL };
-    *offset = 0;
+    if offset.is_null() || b.is_null() {
+        return -EINVAL;
+    }
     unsafe {
+        offset.write(0);
         with(b, |bridge| {
             let bus = bus(number)?;
-            *offset = if extended != 0 {
+            offset.write(if extended != 0 {
                 bridge.pcie_extended_capability(bus, id)?
             } else {
                 bridge.pcie_capability(bus, id)?
-            };
+            });
             Ok(())
         })
     }

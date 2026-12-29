@@ -50,7 +50,8 @@ pub enum Packet {
 }
 
 impl Packet {
-    fn writes(self) -> bool {
+    /// True for config and memory writes.
+    pub fn writes(self) -> bool {
         self as u8 & 0x40 != 0
     }
 }
