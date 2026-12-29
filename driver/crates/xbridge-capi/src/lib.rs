@@ -14,7 +14,7 @@ mod errors;
 use callbacks::{Callbacks, xb_transport};
 #[cfg(not(feature = "usb"))]
 use errors::code;
-use errors::status;
+pub use errors::status;
 use libc::{EDEADLK, EINVAL, EPERM, c_char, c_int, c_uint, c_void, size_t};
 use std::ffi::CString;
 use std::ptr::{null_mut, without_provenance_mut};
@@ -53,7 +53,8 @@ impl xb {
         self.read.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn call(&self, f: impl FnOnce(&mut Bridge) -> c_int) -> c_int {
+    /// Run a call with the session locked. -EDEADLK from inside another call.
+    pub fn call(&self, f: impl FnOnce(&mut Bridge) -> c_int) -> c_int {
         if self.owner.load(Ordering::Relaxed) == thread() {
             return -EDEADLK;
         }
@@ -66,12 +67,12 @@ impl xb {
 }
 
 /// Run a call on a session, or return -EINVAL without one.
-unsafe fn with(b: *mut xb, f: impl FnOnce(&mut Bridge) -> Result<()>) -> c_int {
+pub unsafe fn with(b: *mut xb, f: impl FnOnce(&mut Bridge) -> Result<()>) -> c_int {
     unsafe { b.as_ref() }.map_or(-EINVAL, |b| b.call(|bridge| status(f(bridge))))
 }
 
 /// A buffer of C. Null is fine if the size is 0.
-unsafe fn input<'a>(data: *const c_void, size: size_t) -> Result<&'a [u8]> {
+pub unsafe fn input<'a>(data: *const c_void, size: size_t) -> Result<&'a [u8]> {
     match (data.is_null(), size) {
         (_, 0) => Ok(&[]),
         (true, _) => Err(Error::InvalidArgument),
@@ -82,7 +83,7 @@ unsafe fn input<'a>(data: *const c_void, size: size_t) -> Result<&'a [u8]> {
 
 /// Give C the bytes that `f` puts into a buffer, if it succeeds. The memory of C may be uninitialized, so `f` never sees
 /// it, and after an error it is as before.
-unsafe fn output(data: *mut c_void, size: size_t, f: impl FnOnce(&mut [u8]) -> Result<()>) -> Result<()> {
+pub unsafe fn output(data: *mut c_void, size: size_t, f: impl FnOnce(&mut [u8]) -> Result<()>) -> Result<()> {
     if data.is_null() && size != 0 {
         return Err(Error::InvalidArgument);
     }

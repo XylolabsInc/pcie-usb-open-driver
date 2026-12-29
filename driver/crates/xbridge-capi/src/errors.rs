@@ -37,6 +37,7 @@ pub(crate) fn error(code: c_int) -> Error {
     NUMBERS.iter().find(|(_, known)| *known == number).map_or(Error::Os(number), |(error, _)| *error)
 }
 
-pub(crate) fn status(result: Result<()>) -> c_int {
+/// The return value for a result.
+pub fn status(result: Result<()>) -> c_int {
     result.map_or_else(code, |()| 0)
 }

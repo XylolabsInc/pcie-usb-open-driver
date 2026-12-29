@@ -173,7 +173,7 @@ impl Bridge {
             self.write(config.lists_bar + (config.scratch_device - config.lists_device), &trigger)?;
             self.write(config.lists_bar, &list)?;
             self.arm(true, slot, wire)?;
-            let limit = self.limit();
+            let limit = self.timeout();
             let ticket = self.io.submit_in(BULK_IN, wire, limit)?;
             // The USB read has to wait before the device starts.
             if let Err(error) = self.dma_start(config, false, Job::List) {

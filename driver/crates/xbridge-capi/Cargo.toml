@@ -12,7 +12,8 @@ publish.workspace = true
 
 [lib]
 name = "xbridge_c"
-crate-type = ["cdylib", "staticlib"]
+# "lib" is for a driver of your own that adds C functions and shares the session.
+crate-type = ["lib", "cdylib", "staticlib"]
 doc = false
 
 [features]

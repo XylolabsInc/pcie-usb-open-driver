@@ -139,7 +139,8 @@ impl Bridge {
         Ok(())
     }
 
-    pub(crate) fn limit(&self) -> Duration {
+    /// Time limit of each request.
+    pub fn timeout(&self) -> Duration {
         Duration::from_millis(self.timeout.into())
     }
 
@@ -168,13 +169,13 @@ impl Bridge {
 
     pub(crate) fn control_in(&mut self, request: u8, value: u16, index: u16, data: &mut [u8]) -> Result<()> {
         let setup = Setup { kind: TO_HOST, request, value, index };
-        let n = self.io.control_in(setup, data, self.limit())?;
+        let n = self.io.control_in(setup, data, self.timeout())?;
         complete(n, data.len())
     }
 
     pub(crate) fn control_out(&mut self, request: u8, value: u16, index: u16, data: &[u8]) -> Result<()> {
         let setup = Setup { kind: TO_DOCK, request, value, index };
-        let n = self.io.control_out(setup, data, self.limit())?;
+        let n = self.io.control_out(setup, data, self.timeout())?;
         complete(n, data.len())
     }
 
@@ -343,7 +344,7 @@ impl Bridge {
         let result = data.chunks_mut(STREAM).try_for_each(|part| {
             self.send(Packet::MemoryRead as u8, 15, 2, at, (part.len() / 4) as u32)?;
             at += part.len() as u64;
-            let n = self.io.bulk_in(BULK_IN, part, self.limit())?;
+            let n = self.io.bulk_in(BULK_IN, part, self.timeout())?;
             complete(n, part.len())
         });
         self.end_stream(result)
@@ -362,7 +363,7 @@ impl Bridge {
     }
 
     pub(crate) fn bulk_out(&mut self, data: &[u8]) -> Result<()> {
-        let n = self.io.bulk_out(BULK_OUT, data, self.limit())?;
+        let n = self.io.bulk_out(BULK_OUT, data, self.timeout())?;
         complete(n, data.len())
     }
 

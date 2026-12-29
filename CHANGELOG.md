@@ -3,6 +3,7 @@
 ## Unreleased
 
 The software model takes a model of your own device: `Model::with_device` and the trait `Card`.
+`xbridge-capi` can be a dependency, so that C functions of your own driver work on the same session. New: `Bridge::timeout`.
 
 ## v0.2.0
 

@@ -58,7 +58,7 @@ impl Bridge {
         }
         self.check_transfers()?;
         check_part(offset, size)?;
-        let limit = self.limit();
+        let limit = self.timeout();
         self.arm(true, offset, size)
             .and_then(|()| self.io.submit_in(BULK_IN, size, limit))
             .map(|ticket| {
@@ -83,7 +83,7 @@ impl Bridge {
             return Err(Error::Io);
         }
         self.waiting = None;
-        let limit = self.limit();
+        let limit = self.timeout();
         self.io.finish_in(read.ticket, data, limit).and_then(|n| complete(n, data.len())).map_err(|e| self.stop(e))
     }
 
