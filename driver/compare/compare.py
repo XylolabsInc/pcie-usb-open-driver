@@ -167,6 +167,9 @@ class Side:
     def call(self, name, *a):
         """Result, and what came back if it is 0; after an error the output has no defined content."""
         lib, b, m = self.lib, self.b, self.model
+        if self.cookies and name in ("start", "read", "swrite", "dma"):
+            # The Rust library refuses these while a bulk read waits, v0.1.0 sent the request.
+            return self.call("finish"), self.call(name, *a)
         self.rec.waiting = name in ("fence", "dma")
         if name == "fault":
             return m.set(*a)

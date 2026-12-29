@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 use crate::bridge::{BULK_IN, Transfers, complete};
 use crate::{Bridge, Error, HALF, Result, SECTOR, SLOT, SRAM_SIZE, SYS_XDATA, Ticket};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// A bulk read that waits for the device. Give it back to [`Bridge::sram_read_finish`] or
@@ -10,6 +11,8 @@ use std::time::Duration;
 #[must_use = "the dock stays armed until the read is finished"]
 pub struct BulkRead {
     ticket: Ticket,
+    /// Different for every read of every session.
+    number: u64,
 }
 
 impl Bridge {
@@ -28,8 +31,8 @@ impl Bridge {
         self.control_out(0xf2, (size / SECTOR) as u16 | direction, ((offset / SLOT) | (slots << 8)) as u16, &[])
     }
 
-    fn check_transfers(&self) -> Result<()> {
-        if self.transfers == Transfers::All { Ok(()) } else { Err(Error::Stopped) }
+    pub(crate) fn check_transfers(&self) -> Result<()> {
+        if self.transfers == Transfers::All { self.check_waiting() } else { Err(Error::Stopped) }
     }
 
     /// Fill the buffer. `offset` is a multiple of [`SLOT`], the size a multiple of [`SECTOR`] and at most [`HALF`].
@@ -49,7 +52,10 @@ impl Bridge {
     }
 
     /// Arm a bulk read of `size` bytes. The device then writes the data into the buffer and a zero word to
-    /// [`CQ_BASE`](crate::CQ_BASE) + 12, which sends the data to the host. One at a time.
+    /// [`CQ_BASE`](crate::CQ_BASE) + 12, which sends the data to the host.
+    ///
+    /// Until the read is finished or canceled, every other bulk transfer and every stream from the device ends in
+    /// [`Error::Busy`], and nothing is sent.
     pub fn sram_read_start(&mut self, offset: usize, size: usize) -> Result<BulkRead> {
         if size > HALF {
             return Err(Error::InvalidArgument);
@@ -62,19 +68,33 @@ impl Bridge {
         let limit = self.limit();
         armed
             .and_then(|()| self.io.submit_in(BULK_IN, size, limit))
-            .map(|ticket| BulkRead { ticket })
+            .map(|ticket| {
+                static NEXT: AtomicU64 = AtomicU64::new(1);
+                let number = NEXT.fetch_add(1, Ordering::Relaxed);
+                self.waiting = Some(number);
+                BulkRead { ticket, number }
+            })
             .map_err(|e| self.stop(e))
     }
 
     /// Wait for the data of a bulk read. The time limit runs from here on. `data` has the size of the start.
+    /// [`Error::InvalidArgument`] if the read belongs to another session.
     pub fn sram_read_finish(&mut self, read: BulkRead, data: &mut [u8]) -> Result<()> {
+        if self.waiting != Some(read.number) {
+            return Err(Error::InvalidArgument);
+        }
+        self.waiting = None;
         let limit = self.limit();
         self.io.finish_in(read.ticket, data, limit).and_then(|n| complete(n, data.len())).map_err(|e| self.stop(e))
     }
 
     /// Give a bulk read up, for example because the device reports an error. The dock stays armed, so the session
-    /// takes no other bulk transfer after it.
+    /// takes no other bulk transfer after it. Does nothing if the read belongs to another session.
     pub fn sram_read_cancel(&mut self, read: BulkRead) {
+        if self.waiting != Some(read.number) {
+            return;
+        }
+        self.waiting = None;
         self.io.cancel_in(read.ticket);
         self.transfers = Transfers::None;
     }

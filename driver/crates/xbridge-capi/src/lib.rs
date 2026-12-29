@@ -17,9 +17,10 @@ use errors::code;
 use errors::status;
 use libc::{EDEADLK, EINVAL, EPERM, c_char, c_int, c_uint, c_void, size_t};
 use std::ffi::CString;
+use std::ptr::{null_mut, without_provenance_mut};
 use std::slice;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use xbridge::{Bar, Bridge, BulkRead, DmaConfig, Error, Function, HALF, Packet, Result, Trigger};
 
@@ -29,6 +30,8 @@ pub struct xb {
     bridge: Mutex<Bridge>,
     /// The thread inside a call, so that a transport that calls back gets an error and no deadlock.
     owner: AtomicU64,
+    /// The bulk read that waits for the device.
+    read: Mutex<Option<Read>>,
     product: CString,
     speed: c_int,
 }
@@ -43,7 +46,11 @@ impl xb {
     fn new(bridge: Bridge) -> Box<Self> {
         let product = CString::new(bridge.product()).unwrap_or_default();
         let speed = bridge.speed() as c_int;
-        Box::new(Self { bridge: Mutex::new(bridge), owner: AtomicU64::new(0), product, speed })
+        Box::new(Self { bridge: Mutex::new(bridge), owner: AtomicU64::new(0), read: Mutex::new(None), product, speed })
+    }
+
+    fn read(&self) -> MutexGuard<'_, Option<Read>> {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn call(&self, f: impl FnOnce(&mut Bridge) -> c_int) -> c_int {
@@ -373,8 +380,10 @@ pub unsafe extern "C" fn xb_sram_write(b: *mut xb, offset: c_uint, data: *const 
     unsafe { with(b, |bridge| bridge.sram_write(offset as usize, input(data, size)?)) }
 }
 
-/// What the cookie of a bulk read points to.
-struct Cookie {
+/// A bulk read between start and finish.
+struct Read {
+    /// A number and not an address, so that a cookie from an earlier read is noticed.
+    cookie: usize,
     read: BulkRead,
     data: *mut c_void,
     size: size_t,
@@ -388,14 +397,17 @@ pub unsafe extern "C" fn xb_sram_read_start(
     size: size_t,
     cookie: *mut *mut c_void,
 ) -> c_int {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
     if b.is_null() || data.is_null() || cookie.is_null() || size > HALF {
         return -EINVAL;
     }
     unsafe {
-        *cookie = std::ptr::null_mut();
+        cookie.write(null_mut());
         with(b, |bridge| {
             let read = bridge.sram_read_start(offset as usize, size)?;
-            *cookie = Box::into_raw(Box::new(Cookie { read, data, size })).cast();
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            *(*b).read() = Some(Read { cookie: number, read, data, size });
+            cookie.write(without_provenance_mut(number));
             Ok(())
         })
     }
@@ -408,12 +420,12 @@ pub unsafe extern "C" fn xb_sram_read_finish(b: *mut xb, cookie: *mut c_void, si
     }
     unsafe {
         with(b, |bridge| {
-            let cookie = Box::from_raw(cookie.cast::<Cookie>());
-            if size != cookie.size {
-                bridge.sram_read_cancel(cookie.read);
+            let waiting = (*b).read().take_if(|read| read.cookie == cookie.addr()).ok_or(Error::InvalidArgument)?;
+            if size != waiting.size {
+                bridge.sram_read_cancel(waiting.read);
                 return Err(Error::Io);
             }
-            bridge.sram_read_finish(cookie.read, output(cookie.data, size)?)
+            bridge.sram_read_finish(waiting.read, output(waiting.data, size)?)
         })
     }
 }

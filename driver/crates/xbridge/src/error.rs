@@ -19,7 +19,7 @@ pub enum Error {
     NotFound,
     /// The user may not open the dock.
     AccessDenied,
-    /// Another program has the dock.
+    /// Another program has the dock, or a bulk read of this session still waits. Nothing was sent.
     Busy,
     /// No answer in time.
     Timeout,
@@ -55,7 +55,7 @@ impl fmt::Display for Error {
             Error::NoDevice => "no device",
             Error::NotFound => "not found",
             Error::AccessDenied => "permission denied",
-            Error::Busy => "another program uses the dock",
+            Error::Busy => "the dock is in use by another program or a waiting bulk read",
             Error::Timeout => "no answer in time",
             Error::Io => "input/output error",
             Error::Stall => "the dock refused the request",

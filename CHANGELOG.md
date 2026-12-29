@@ -13,7 +13,9 @@ Changes for C programs:
 
 - A transport that calls back into the same `xb` gets `-EDEADLK`.
 - `xb_sram_read_finish` with another size than at the start cancels the read and returns `-EIO`.
-- Closing a session cancels its unfinished bulk reads first.
+- Closing a session cancels its unfinished bulk read first.
+- While a bulk read waits for its `xb_sram_read_finish`, other bulk transfers and `xb_mem_read` get `-EBUSY`, and nothing is sent.
+- A second `xb_sram_read_finish` with the same cookie returns `-EINVAL`.
 
 ## v0.1.0
 

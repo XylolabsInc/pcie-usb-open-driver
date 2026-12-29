@@ -332,3 +332,30 @@ fn short_bulk_never_publishes_output_or_starts_input_dma() {
         assert!(!model.lock().log[before..].iter().any(|e| matches!(e, Event::DmaStart { .. })));
     }
 }
+
+#[test]
+fn nothing_else_while_a_bulk_read_waits() {
+    let payload = pattern(512);
+    let (model, mut device, _) = setup(4);
+    let (_, mut other, _) = setup(4);
+    let read = device.bridge().sram_read_start(0, 512).unwrap();
+    let foreign = other.bridge().sram_read_start(0, 512).unwrap();
+    let n = model.lock().log.len();
+    let mut out = [0; 512];
+    let bridge = device.bridge();
+    assert_eq!(bridge.sram_read_start(HALF, 512).unwrap_err(), Error::Busy);
+    assert_eq!(bridge.sram_write(HALF, &payload), Err(Error::Busy));
+    assert_eq!(bridge.read(DRAM, &mut out), Err(Error::Busy));
+    assert_eq!(bridge.dma_read(DRAM, &mut out), Err(Error::Busy));
+    assert_eq!(bridge.dma_write(DRAM, &payload), Err(Error::Busy));
+    assert_eq!(bridge.sram_read_finish(foreign, &mut out), Err(Error::InvalidArgument));
+    assert_eq!(model.lock().log.len(), n);
+    {
+        let mut dock = model.lock();
+        dock.device_write(SRAM_BASE, &payload).unwrap();
+        dock.device_write(CQ_BASE + 12, &[0; 4]).unwrap();
+    }
+    bridge.sram_read_finish(read, &mut out).unwrap();
+    assert_eq!(out.as_slice(), payload.as_slice());
+    bridge.sram_write(HALF, &payload).unwrap();
+}

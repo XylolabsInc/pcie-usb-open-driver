@@ -80,7 +80,8 @@ enum xb_trigger { XB_TRIGGER_DWORD = 0, XB_TRIGGER_NVME_PHASE = 1 };
 int xb_sram_write(xb *, unsigned offset, const void *, size_t);
 /* A bulk read has two parts: start arms it, then the device fills the buffer and writes a zero word to XB_CQ_BASE + 12,
  * which sends the data to the host, and finish collects it.  The time limit runs from finish on.  Every start needs its
- * finish, also after an error of the device.
+ * finish, also after an error of the device; until then every other bulk transfer and every xb_mem_read gets -EBUSY.  A
+ * cookie is good for one finish, a second one gets -EINVAL.
  * After a failed bulk transfer the session returns -EIO for every other one. */
 int xb_sram_read_start(xb *, unsigned offset, void *, size_t, void **cookie);
 int xb_sram_read_finish(xb *, void *cookie, size_t);

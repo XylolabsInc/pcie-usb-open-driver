@@ -79,6 +79,8 @@ pub struct Bridge {
     product: String,
     pub(crate) transfers: Transfers,
     pub(crate) dma: Option<DmaConfig>,
+    /// The bulk read that waits for the device.
+    pub(crate) waiting: Option<u64>,
 }
 
 impl std::fmt::Debug for Bridge {
@@ -104,6 +106,7 @@ impl Bridge {
             product: "injected transport".into(),
             transfers: Transfers::All,
             dma: None,
+            waiting: None,
         }
     }
 
@@ -282,6 +285,11 @@ impl Bridge {
         if self.transfers == Transfers::None { Err(Error::Stopped) } else { Ok(()) }
     }
 
+    /// The dock takes no other transfer while a bulk read waits.
+    pub(crate) fn check_waiting(&self) -> Result<()> {
+        if self.waiting.is_some() { Err(Error::Busy) } else { Ok(()) }
+    }
+
     fn end_stream(&mut self, result: Result<()>) -> Result<()> {
         if result.is_err() {
             // Otherwise the next bulk write could go to the old address.
@@ -308,6 +316,8 @@ impl Bridge {
     /// Write memory as a stream of 4-byte packets.
     pub fn write(&mut self, address: u64, data: &[u8]) -> Result<()> {
         self.check_stream(address, data.len())?;
+        // The data would end up in the read that waits.
+        self.check_waiting()?;
         let mut at = address;
         let result = data.chunks(STREAM).try_for_each(|part| {
             self.send(Packet::MemoryWrite as u8, 15, 1, at, (part.len() / 4) as u32)?;

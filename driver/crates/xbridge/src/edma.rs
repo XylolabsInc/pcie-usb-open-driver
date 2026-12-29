@@ -110,9 +110,7 @@ impl Bridge {
         if size == 0 {
             return Ok(None);
         }
-        if self.transfers != Transfers::All {
-            return Err(Error::Stopped);
-        }
+        self.check_transfers()?;
         let config = self.dma.ok_or(Error::NotConfigured)?;
         let scratch = config.scratch_device;
         if device < scratch + SECTOR as u64 && scratch < end {

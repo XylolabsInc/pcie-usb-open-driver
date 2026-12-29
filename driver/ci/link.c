@@ -12,6 +12,8 @@ static int control(void *user, uint8_t type, uint8_t request, uint16_t value, ui
                    unsigned timeout)
 {
     (void)user, (void)value, (void)index, (void)timeout;
+    if (type == 0x40 && request == 0xf2)
+        return 0;
     if (type != 0xc0 || request != 0xe4)
         return -EPIPE;
     memset(data, 0x5a, size);
@@ -25,8 +27,9 @@ static int bulk(void *user, uint8_t endpoint, void *data, size_t size, size_t *a
 }
 static int submit(void *user, uint8_t endpoint, void *data, size_t size, void **cookie, unsigned timeout)
 {
-    (void)user, (void)endpoint, (void)data, (void)size, (void)cookie, (void)timeout;
-    return -ENODEV;
+    (void)user, (void)endpoint, (void)data, (void)size, (void)timeout;
+    *cookie = &closed;
+    return 0;
 }
 static int finish(void *user, void *cookie, size_t *actual, unsigned timeout)
 {
@@ -60,6 +63,7 @@ int main(void)
 {
     const xb_transport transport = {control, bulk, submit, finish, cancel, close_it};
     unsigned char data[600] = {0};
+    void *read = NULL, *other = NULL;
     xb *b = NULL;
     for (size_t i = 0; i < sizeof functions / sizeof *functions; i++)
         CHECK(functions[i]);
@@ -70,6 +74,12 @@ int main(void)
     CHECK(data[0] == 0x5a && data[599] == 0x5a);
     CHECK(xb_xdata_write(b, 0, 0x1000, data, 1) == -EPIPE);
     CHECK(xb_sram_write(b, 1, data, 512) == -EINVAL);
+    CHECK(xb_sram_read_start(b, 0, data, 512, &read) == 0 && read);
+    CHECK(xb_sram_read_start(b, 0, data, 512, &other) == -EBUSY && !other);
+    CHECK(xb_sram_read_finish(b, data, 512) == -EINVAL);
+    CHECK(xb_sram_read_finish(b, read, 512) == -ENODEV);
+    CHECK(xb_sram_read_finish(b, read, 512) == -EINVAL);
+    CHECK(xb_sram_write(b, 0, data, 512) == -EIO);
     CHECK(!closed);
     xb_close(b);
     CHECK(closed == 1);
