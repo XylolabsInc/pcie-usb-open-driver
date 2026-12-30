@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "xbctl"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lexopt",
  "xbridge",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "xbridge"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "nusb",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "xbridge-capi"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "xbridge",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "xbridge-compare"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "xbridge",
@@ -359,14 +359,14 @@ dependencies = [
 
 [[package]]
 name = "xbridge-model"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "xbridge",
 ]
 
 [[package]]
 name = "xbridge-nvme"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "xbridge",
  "xbridge-model",

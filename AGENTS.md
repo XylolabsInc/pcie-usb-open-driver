@@ -29,7 +29,7 @@ driver/ci/test.sh                     # everything: format, clippy, tests, C and
 driver/compare/compare.sh             # comparison with version 0.1.0; needs the git history, make, a C compiler and Python 3.12
 ```
 
-CI runs both scripts on Linux and macOS. Warnings are errors. The USB code has never talked to a real dock.
+CI runs both scripts on Linux and macOS. Warnings are errors. No test needs a dock.
 
 ## Rules
 

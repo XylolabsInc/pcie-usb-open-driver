@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## v0.2.1
+
+Three faults that showed on a real dock are fixed. Update if you read from a device.
+
+- After a program that had read from the device, the first read of the next one could run into the time limit. Opening the
+  dock set the dock's packet count back but not the one in the PC. Now both start again.
+- After a program that was killed during a read, the next read could start with 1 KiB of the old data, without an error.
+  What v0.2.0 did against this was not enough. Opening the dock now drops the old packet.
+- Bulk reads through the second half of the buffer did not end. `dma_read` and the NVMe driver now read through the first
+  half only, and `sram_read_start` returns `Error::InvalidArgument` (`-EINVAL` in C) for the second.
+
+New: `Bridge::check_reads` writes a random value to device memory and reads it back, so that a driver can make sure of this
+when it starts. A transport of your own needs `Transport::set_interface` for `Bridge::take_over`.
 
 The software model takes a model of your own device: `Model::with_device` and the trait `Card`.
 `xbridge-capi` can be a dependency, so that C functions of your own driver work on the same session. New: `Bridge::timeout`.
