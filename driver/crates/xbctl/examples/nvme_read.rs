@@ -37,7 +37,7 @@ fn run() -> Result<(), Exit> {
     let mut disk = nvme.disk(1)?;
     let mut data = vec![0; count as usize * disk.block_size()];
     disk.read(first, &mut data)?;
-    let start = first * disk.block_size() as u64;
+    let start = u128::from(first) * disk.block_size() as u128;
     nvme.stop()?;
     hexdump(&data, start);
     Ok(())

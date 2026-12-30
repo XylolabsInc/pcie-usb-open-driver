@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 //! A made-up NVMe controller.
-use crate::dock::{Answer, Dock, get16, get32, get64, put32, require};
+use crate::dock::{Answer, Dock, Refusal, get16, get32, get64, put32, require};
 
 const CC: usize = 0x14;
 const CSTS: usize = 0x1c;
@@ -123,7 +123,9 @@ impl Controller {
         require(bases.is_multiple_of(PAGE as u64), "queues start on a page")?;
         while self.pairs[pair].submission.head != tail {
             let ring = &mut self.pairs[pair].submission;
-            let entry = dock.read_memory(ring.base + 64 * u64::from(ring.head), 64)?;
+            let address = ring.base.checked_add(64 * u64::from(ring.head));
+            let address = address.ok_or_else(|| Refusal::Mistake("submission queue overflow".into()))?;
+            let entry = dock.read_memory(address, 64)?;
             if self.disk.is_none() {
                 require(entry[0] == 6 && entry[40] == 1, "only identify controller")?;
             }
@@ -149,7 +151,8 @@ impl Controller {
         entry[10..12].copy_from_slice(&(pair as u16).to_le_bytes());
         entry[12..14].copy_from_slice(&command.to_le_bytes());
         entry[14..].copy_from_slice(&(status << 1 | u16::from(*phase)).to_le_bytes());
-        let address = completion.base + 16 * u64::from(completion.tail);
+        let address = completion.base.checked_add(16 * u64::from(completion.tail));
+        let address = address.ok_or_else(|| Refusal::Mistake("completion queue address overflow".into()))?;
         if self.disk.is_some() {
             completion.tail = (completion.tail + 1) % completion.entries;
             *phase ^= completion.tail == 0;

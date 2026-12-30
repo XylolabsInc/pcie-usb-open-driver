@@ -34,7 +34,7 @@ impl Identity {
             firmware: text(&data[64..72]),
             capacity: u128::from_le_bytes(data[280..296].try_into().unwrap()),
             namespaces: u32::from_le_bytes(data[516..520].try_into().unwrap()),
-            largest_transfer: if limit == 0 { None } else { PAGE.checked_shl(limit) },
+            largest_transfer: if limit == 0 { None } else { PAGE.checked_shl(limit).filter(|&n| n >= PAGE) },
         }
     }
 }
@@ -63,5 +63,30 @@ impl Namespace {
             return Err(Error::Unsupported("only blocks of 512 to 4096 bytes without metadata"));
         }
         Ok(Self { number, blocks, block_size: 1 << shift })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mdts_shift_bounds() {
+        let mut data = [0; PAGE];
+        // Zero means unlimited.
+        data[77] = 0;
+        assert_eq!(Identity::parse(&data).largest_transfer, None);
+        // Normal transfer limit.
+        data[77] = 4;
+        assert_eq!(Identity::parse(&data).largest_transfer, Some(PAGE << 4));
+        // Largest value that still fits in usize.
+        let top = usize::BITS - PAGE.ilog2();
+        data[77] = (top - 1) as u8;
+        assert_eq!(Identity::parse(&data).largest_transfer, Some(1 << (usize::BITS - 1)));
+        // Wrap-around (non-zero bits shifted out of usize) and too large.
+        for mdts in [top as u8, (usize::BITS - 1) as u8, usize::BITS as u8, u8::MAX] {
+            data[77] = mdts;
+            assert_eq!(Identity::parse(&data).largest_transfer, None, "mdts={mdts}");
+        }
     }
 }

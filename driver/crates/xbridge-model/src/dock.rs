@@ -829,7 +829,13 @@ impl Dock {
                         let write = mode == 1;
                         let valid = mode != 3 && kind == if write { 0x60 } else { 0x20 };
                         require(valid, "invalid stream")?;
-                        self.stream = (word != 0).then_some(Stream { write, address, size: word as usize * 4 });
+                        self.stream = if word == 0 {
+                            None
+                        } else {
+                            let size = usize::try_from(u64::from(word) * 4);
+                            let size = size.map_err(|_| Refusal::Mistake("invalid stream".into()))?;
+                            Some(Stream { write, address, size })
+                        };
                     }
                 }
             }

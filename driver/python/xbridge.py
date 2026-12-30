@@ -78,6 +78,12 @@ def check(rc):
     return rc
 
 
+def _uint(value, bits):
+    if not isinstance(value, int) or isinstance(value, bool) or not (0 <= value < (1 << bits)):
+        raise ValueError(f"expected integer in 0..{1 << bits}")
+    return value
+
+
 def docks(lib=None):
     """BUS:ADDRESS of every dock with the open firmware."""
     lib, found = lib or library(), []
@@ -97,7 +103,7 @@ class Bridge:
         if emulator is not None:
             check(self.lib.xb_open_transport(C.byref(emulator.transport), None, emulator.usb2, C.byref(self.handle)))
         else:
-            bus, addr = map(int, device.split(":"))
+            bus, addr = (_uint(int(part), 32) for part in device.split(":"))
             check(self.lib.xb_usb_open(bus, addr, C.byref(self.handle)))
 
     def close(self):
@@ -120,16 +126,16 @@ class Bridge:
 
     def cfg_read(self, reg, size=4, bus=None):
         value = U32()
-        bus = self.where() if bus is None else bus
-        check(self.lib.xb_cfg_read(self.handle, bus, 0, 0, reg, size, C.byref(value)))
+        bus = self.where() if bus is None else _uint(bus, 32)
+        check(self.lib.xb_cfg_read(self.handle, bus, 0, 0, _uint(reg, 32), _uint(size, 32), C.byref(value)))
         return value.value
 
     def where(self):
         return self.find() if self.bus is None else self.bus
 
     def cfg_write(self, reg, value, size=4, bus=None):
-        bus = self.where() if bus is None else bus
-        check(self.lib.xb_cfg_write(self.handle, bus, 0, 0, reg, size, value))
+        bus = self.where() if bus is None else _uint(bus, 32)
+        check(self.lib.xb_cfg_write(self.handle, bus, 0, 0, _uint(reg, 32), _uint(size, 32), _uint(value, 32)))
 
     def bars(self):
         """Sizes, flags and current addresses of the six BARs."""
@@ -155,29 +161,37 @@ class Bridge:
     def read32(self, address):
         """One 4-byte read.  An address that does not answer ends in an error."""
         value = U32()
-        check(self.lib.xb_tlp(self.handle, 0x20, address, C.byref(value), 4))
+        check(self.lib.xb_tlp(self.handle, 0x20, _uint(address, 64), C.byref(value), 4))
         return value.value
 
     def write32(self, address, value):
-        check(self.lib.xb_tlp(self.handle, 0x60, address, C.byref(U32(value)), 4))
+        check(self.lib.xb_tlp(self.handle, 0x60, _uint(address, 64), C.byref(U32(_uint(value, 32))), 4))
 
     def sram_write(self, offset, data):
         """Fill the dock's buffer, which the device sees at SRAM; the size is a multiple of 512."""
-        check(self.lib.xb_sram_write(self.handle, offset, bytes(data), len(data)))
+        check(self.lib.xb_sram_write(self.handle, _uint(offset, 32), bytes(data), len(data)))
 
     def xdata_read(self, address, size):
         """Read the memory of the dock's processor; 0xF000 shows the first 4 KiB of the buffer, 0xA000 the page at SYS."""
+        address = _uint(address, 16)
+        size = _uint(size, C.sizeof(SZ) * 8)
+        if size > 0x10000 - address:
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
         data = C.create_string_buffer(size)
         check(self.lib.xb_xdata_read(self.handle, 0, address, data, size))
         return data.raw
 
     def xdata_write(self, address, data):
-        check(self.lib.xb_xdata_write(self.handle, 0, address, bytes(data), len(data)))
+        check(self.lib.xb_xdata_write(self.handle, 0, _uint(address, 16), bytes(data), len(data)))
 
     def read(self, address, size):
+        address = _uint(address, 64)
+        size = _uint(size, C.sizeof(SZ) * 8)
+        if address % 4 or size % 4 or address + size >= (1 << 64) or size >= (1 << (C.sizeof(SZ) * 8 - 1)):
+            raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
         data = C.create_string_buffer(size)
         check(self.lib.xb_mem_read(self.handle, address, data, size))
         return data.raw
 
     def write(self, address, data):
-        check(self.lib.xb_mem_write(self.handle, address, bytes(data), len(data)))
+        check(self.lib.xb_mem_write(self.handle, _uint(address, 64), bytes(data), len(data)))

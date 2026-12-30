@@ -211,6 +211,13 @@ fn vendor(setup: Setup) -> Result<()> {
     if setup.kind & 0x7f == 0x40 { Ok(()) } else { Err(Error::NotSupported) }
 }
 
+fn round_bulk_in(len: usize, max_packet_size: usize) -> Result<usize> {
+    if max_packet_size == 0 {
+        return Err(Error::Protocol);
+    }
+    len.checked_next_multiple_of(max_packet_size).ok_or(Error::InvalidArgument)
+}
+
 impl Transport for Usb {
     fn control_in(&mut self, setup: Setup, data: &mut [u8], timeout: Duration) -> Result<usize> {
         vendor(setup)?;
@@ -265,7 +272,7 @@ impl Transport for Usb {
             return Err(Error::Busy);
         }
         // nusb takes whole packets only. A transfer that ends inside one ends with a short packet.
-        let len = len.next_multiple_of(pipe.max_packet_size());
+        let len = round_bulk_in(len, pipe.max_packet_size())?;
         let mut buffer = buffer(spare, pipe, len);
         buffer.set_requested_len(len);
         pipe.submit(buffer);
@@ -410,5 +417,16 @@ mod tests {
             assert_eq!(within(request, Duration::from_secs(60)), Err(Error::Stall));
             assert!(start.elapsed() < Duration::from_secs(30));
         });
+    }
+
+    #[test]
+    fn round_bulk_in_bounds() {
+        assert_eq!(round_bulk_in(0, 1024), Ok(0));
+        assert_eq!(round_bulk_in(512, 1024), Ok(1024));
+        assert_eq!(round_bulk_in(1024, 1024), Ok(1024));
+        assert_eq!(round_bulk_in(512, 0), Err(Error::Protocol));
+        assert_eq!(round_bulk_in(0, 0), Err(Error::Protocol));
+        assert_eq!(round_bulk_in(usize::MAX, 1024), Err(Error::InvalidArgument));
+        assert_eq!(round_bulk_in(usize::MAX - 1022, 1024), Err(Error::InvalidArgument));
     }
 }

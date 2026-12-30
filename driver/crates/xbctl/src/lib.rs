@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 use lexopt::{Arg, Parser, ValueExt};
-use std::fmt;
+use std::fmt::{self, Write};
 use std::process::ExitCode;
 use xbridge::Bridge;
 use xbridge_model::Model;
@@ -136,11 +136,41 @@ pub fn number(text: &str) -> Result<i64, Exit> {
     value.map(|value| sign * value).ok_or_else(|| usage(format!("{text} is not a number")))
 }
 
-/// Print bytes, 16 in a row, with their offset and as text.
-pub fn hexdump(data: &[u8], start: u64) {
-    for (row, address) in data.chunks(16).zip((start..).step_by(16)) {
+fn format_hexdump(data: &[u8], start: u128) -> String {
+    let mut out = String::new();
+    for (i, row) in data.chunks(16).enumerate() {
+        let address = start.saturating_add(i as u128 * 16);
         let hex: Vec<_> = row.iter().map(|byte| format!("{byte:02x}")).collect();
         let text: String = row.iter().map(|&c| if (32..127).contains(&c) { char::from(c) } else { '.' }).collect();
-        println!("{address:06x}  {:47}  {text}", hex.join(" "));
+        let _ = writeln!(out, "{address:06x}  {:47}  {text}", hex.join(" "));
+    }
+    out
+}
+
+/// Print bytes, 16 in a row, with their offset and as text.
+pub fn hexdump(data: &[u8], start: u128) {
+    print!("{}", format_hexdump(data, start));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hexdump_zero_large_and_wrap() {
+        assert_eq!(format_hexdump(&[], 0), "");
+        let huge = u128::from(1u64 << 55) * 512;
+        let out = format_hexdump(&[0; 32], huge);
+        let lines: Vec<_> = out.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("10000000000000000  "));
+        assert!(lines[1].starts_with("10000000000000010  "));
+        let out = format_hexdump(&[0; 32], u128::from(u64::MAX - 15));
+        let wrap: Vec<_> = out.lines().collect();
+        assert!(wrap[0].starts_with("fffffffffffffff0  "));
+        assert!(wrap[1].starts_with("10000000000000000  "));
+        let out = format_hexdump(&[0; 32], u128::MAX - 8);
+        let sat: Vec<_> = out.lines().collect();
+        assert!(sat[1].starts_with("ffffffffffffffffffffffffffffffff  "));
     }
 }

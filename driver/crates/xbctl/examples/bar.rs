@@ -36,7 +36,7 @@ fn run() -> Result<(), Exit> {
     for at in (offset as u64..(offset + size) as u64).step_by(4) {
         data.extend(device.read32(index, at)?.to_le_bytes());
     }
-    hexdump(&data, offset as u64);
+    hexdump(&data, offset as u128);
     Ok(())
 }
 

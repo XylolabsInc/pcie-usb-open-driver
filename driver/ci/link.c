@@ -72,6 +72,16 @@ int main(void)
     CHECK(xb_speed(b) == 0);
     CHECK(xb_xdata_read(b, 0, 0x1000, data, sizeof data) == 0);
     CHECK(data[0] == 0x5a && data[599] == 0x5a);
+    CHECK(xb_xdata_read(b, 0, 0xffff, NULL, 0) == 0);
+    CHECK(xb_xdata_read(b, 0, 0xfff0, data, (size_t)1 << 30) == -EINVAL);
+    CHECK(xb_xdata_read(b, 0, 0, data, SIZE_MAX) == -EINVAL);
+    CHECK(xb_mem_read(b, 0, NULL, 0) == 0);
+    CHECK(xb_mem_read(b, UINT64_MAX - 3, data, (size_t)1 << 30) == -EINVAL);
+    CHECK(xb_mem_read(b, 0, data, SIZE_MAX) == -EINVAL);
+    CHECK(xb_mem_read(b, 1, data, (size_t)1 << 30) == -EINVAL);
+    CHECK(xb_dma_copy(b, XB_D2H, 0, NULL, 0) == 0);
+    CHECK(xb_dma_copy(b, XB_D2H, UINT64_MAX - 3, data, (size_t)1 << 30) == -EINVAL);
+    CHECK(xb_dma_copy(b, XB_D2H, 0, data, SIZE_MAX) == -EINVAL);
     CHECK(xb_xdata_write(b, 0, 0x1000, data, 1) == -EPIPE);
     CHECK(xb_sram_write(b, 1, data, 512) == -EINVAL);
     CHECK(xb_sram_read_start(b, 0, data, 512, &read) == 0 && read);

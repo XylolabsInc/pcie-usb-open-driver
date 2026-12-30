@@ -84,7 +84,7 @@ pub unsafe fn input<'a>(data: *const c_void, size: size_t) -> Result<&'a [u8]> {
 /// Give C the bytes that `f` puts into a buffer, if it succeeds. The memory of C may be uninitialized, so `f` never sees
 /// it, and after an error it is as before.
 pub unsafe fn output(data: *mut c_void, size: size_t, f: impl FnOnce(&mut [u8]) -> Result<()>) -> Result<()> {
-    if data.is_null() && size != 0 {
+    if data.is_null() && size != 0 || isize::try_from(size).is_err() {
         return Err(Error::InvalidArgument);
     }
     let mut own = zeroed(size)?;
@@ -185,7 +185,14 @@ pub unsafe extern "C" fn xb_set_timeout(b: *mut xb, milliseconds: c_uint) -> c_i
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xb_xdata_read(b: *mut xb, bank: u8, address: u16, data: *mut c_void, size: size_t) -> c_int {
-    unsafe { with(b, |bridge| output(data, size, |data| bridge.xdata_read(bank, address, data))) }
+    unsafe {
+        with(b, |bridge| {
+            if size > 0x1_0000 - usize::from(address) {
+                return Err(Error::InvalidArgument);
+            }
+            output(data, size, |data| bridge.xdata_read(bank, address, data))
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -240,7 +247,14 @@ pub unsafe extern "C" fn xb_tlp(b: *mut xb, kind: u8, address: u64, value: *mut 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn xb_mem_read(b: *mut xb, address: u64, data: *mut c_void, size: size_t) -> c_int {
-    unsafe { with(b, |bridge| output(data, size, |data| bridge.read(address, data))) }
+    unsafe {
+        with(b, |bridge| {
+            if !address.is_multiple_of(4) || !size.is_multiple_of(4) || address.checked_add(size as u64).is_none() {
+                return Err(Error::InvalidArgument);
+            }
+            output(data, size, |data| bridge.read(address, data))
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -517,8 +531,62 @@ pub unsafe extern "C" fn xb_dma_copy(
     unsafe {
         with(b, |bridge| match direction {
             0 => bridge.dma_write(device, input(host, size)?),
-            1 => output(host, size, |data| bridge.dma_read(device, data)),
+            1 => {
+                if device.checked_add(size as u64).is_none() {
+                    return Err(Error::InvalidArgument);
+                }
+                output(host, size, |data| bridge.dma_read(device, data))
+            }
             _ => Err(Error::InvalidArgument),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xbridge::{Setup, Ticket, Transport};
+
+    struct Dummy;
+    impl Transport for Dummy {
+        fn control_in(&mut self, _: Setup, _: &mut [u8], _: Duration) -> Result<usize> {
+            Err(Error::Io)
+        }
+        fn control_out(&mut self, _: Setup, _: &[u8], _: Duration) -> Result<usize> {
+            Err(Error::Io)
+        }
+        fn bulk_out(&mut self, _: u8, _: &[u8], _: Duration) -> Result<usize> {
+            Err(Error::Io)
+        }
+        fn bulk_in(&mut self, _: u8, _: &mut [u8], _: Duration) -> Result<usize> {
+            Err(Error::Io)
+        }
+        fn submit_in(&mut self, _: u8, _: usize, _: Duration) -> Result<Ticket> {
+            Err(Error::Io)
+        }
+        fn finish_in(&mut self, _: Ticket, _: &mut [u8], _: Duration) -> Result<usize> {
+            Err(Error::Io)
+        }
+        fn cancel_in(&mut self, _: Ticket) {}
+    }
+
+    #[test]
+    fn read_bounds_reject_before_allocation() {
+        let b = Box::into_raw(xb::new(Bridge::with_transport(Dummy, false)));
+        let mut buf = [0u8; 16];
+        let ptr = buf.as_mut_ptr().cast();
+        unsafe {
+            assert_eq!(xb_xdata_read(b, 0, 0xffff, null_mut(), 0), 0);
+            assert_eq!(xb_xdata_read(b, 0, 0xfff0, ptr, 1 << 30), -EINVAL);
+            assert_eq!(xb_xdata_read(b, 0, 0, ptr, usize::MAX), -EINVAL);
+            assert_eq!(xb_mem_read(b, 0, null_mut(), 0), 0);
+            assert_eq!(xb_mem_read(b, u64::MAX - 3, ptr, 1 << 30), -EINVAL);
+            assert_eq!(xb_mem_read(b, 0, ptr, usize::MAX), -EINVAL);
+            assert_eq!(xb_mem_read(b, 1, ptr, 1 << 30), -EINVAL);
+            assert_eq!(xb_dma_copy(b, 1, 0, null_mut(), 0), 0);
+            assert_eq!(xb_dma_copy(b, 1, u64::MAX - 3, ptr, 1 << 30), -EINVAL);
+            assert_eq!(xb_dma_copy(b, 1, 0, ptr, usize::MAX), -EINVAL);
+            xb_close(b);
+        }
     }
 }

@@ -86,7 +86,14 @@ impl Device {
     pub fn address(&self, bar: usize, offset: u64, size: usize) -> Result<u64> {
         let bar = self.bars.get(bar).filter(|bar| bar.is_memory()).ok_or(Error::InvalidArgument)?;
         let end = offset.checked_add(size as u64).ok_or(Error::InvalidArgument)?;
-        if end > bar.size { Err(Error::InvalidArgument) } else { Ok(bar.address + offset) }
+        if end > bar.size {
+            return Err(Error::InvalidArgument);
+        }
+        let address = bar.address.checked_add(offset).ok_or(Error::InvalidArgument)?;
+        if size > 0 && address.checked_add(size as u64 - 1).is_none() {
+            return Err(Error::InvalidArgument);
+        }
+        Ok(address)
     }
 
     /// Read a register.

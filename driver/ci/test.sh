@@ -16,4 +16,4 @@ make BUILD="$build" WITH_USB="${WITH_USB:-1}" CARGO="$cargo"
 "${CC:-cc}" -std=c17 -Wall -Wextra -Werror -Iinclude ci/link.c -L"$build" -lxbridge -Wl,-rpath,"$(cd "$build" && pwd)" -o "$build/link"
 "$build/link"
 [ "$(uname)" = Darwin ] && end=dylib || end=so
-XBRIDGE_LIBRARY="$build/libxbridge.$end" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python "${PYTHON:-python3}" -c 'import xbridge; xbridge.library()'
+XBRIDGE_LIBRARY="$build/libxbridge.$end" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python "${PYTHON:-python3}" -m unittest discover -s python

@@ -230,7 +230,10 @@ impl Bridge {
                 let (next, end) =
                     if wide && bar.flags & 8 != 0 { (&mut prefetch, PREFETCH_END) } else { (&mut memory, MMIO_END) };
                 // After an error the device decodes nothing until a new assignment.
-                if !bar.size.is_power_of_two() {
+                if wide && index == 5 || bar.flags & !15 != 0 {
+                    return Err(Error::InvalidArgument);
+                }
+                if bar.size < 16 || !bar.size.is_power_of_two() {
                     return Err(Error::OutOfRange);
                 }
                 let base = next.checked_next_multiple_of(bar.size).ok_or(Error::OutOfRange)?;

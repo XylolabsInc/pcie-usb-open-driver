@@ -77,11 +77,19 @@ pub unsafe extern "C" fn model_bulk(
     actual: *mut size_t,
     _milliseconds: c_uint,
 ) -> c_int {
+    if side.is_null() || actual.is_null() || size != 0 && (data.is_null() || isize::try_from(size).is_err()) {
+        if !actual.is_null() {
+            unsafe { *actual = 0 };
+        }
+        return -libc::EINVAL;
+    }
     let mut dock = unsafe { &*side }.model.lock();
     let result = if endpoint & 0x80 != 0 {
-        dock.bulk_in(endpoint, unsafe { slice::from_raw_parts_mut(data, size) })
+        let data = if size == 0 { &mut [] } else { unsafe { slice::from_raw_parts_mut(data, size) } };
+        dock.bulk_in(endpoint, data)
     } else {
-        dock.bulk_out(endpoint, unsafe { slice::from_raw_parts(data, size) })
+        let data = if size == 0 { &[] } else { unsafe { slice::from_raw_parts(data, size) } };
+        dock.bulk_out(endpoint, data)
     };
     unsafe { *actual = result.unwrap_or(0) };
     result.map_or_else(code, |_| 0)
@@ -145,24 +153,34 @@ pub unsafe extern "C" fn model_set(side: *mut Side, name: *const c_char, value: 
 /// Write as the device does it. Returns 0 if the model lets it through.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn model_device_write(side: *mut Side, address: u64, data: *const u8, size: size_t) -> c_int {
-    let data = unsafe { slice::from_raw_parts(data, size) };
+    if side.is_null() || size != 0 && (data.is_null() || isize::try_from(size).is_err()) {
+        return 1;
+    }
+    let data = if size == 0 { &[] } else { unsafe { slice::from_raw_parts(data, size) } };
     unsafe { &*side }.model.lock().device_write(address, data).is_err().into()
 }
 
 /// A piece of the model's memory, valid until the next request.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn model_memory(side: *mut Side, part: c_int, number: c_int, size: *mut size_t) -> *mut u8 {
+    if side.is_null() || size.is_null() {
+        return std::ptr::null_mut();
+    }
     let mut dock = unsafe { &*side }.model.lock();
-    let number = number as usize;
+    let number = usize::try_from(number).ok();
     let memory = match part {
-        0 => &mut dock.sram,
-        1 => &mut dock.sys,
-        2 => &mut dock.cq,
-        3 => &mut dock.dram,
-        4 => &mut dock.xdata[number],
-        5 => &mut dock.config[number],
-        6 => &mut dock.bars[number],
-        _ => panic!("no part {part}"),
+        0 => Some(&mut dock.sram),
+        1 => Some(&mut dock.sys),
+        2 => Some(&mut dock.cq),
+        3 => Some(&mut dock.dram),
+        4 => number.and_then(|n| dock.xdata.get_mut(n)),
+        5 => number.and_then(|n| dock.config.get_mut(n)),
+        6 => number.and_then(|n| dock.bars.get_mut(n)),
+        _ => None,
+    };
+    let Some(memory) = memory else {
+        unsafe { *size = 0 };
+        return std::ptr::null_mut();
     };
     unsafe { *size = memory.len() };
     memory.as_mut_ptr()
@@ -198,4 +216,33 @@ pub unsafe extern "C" fn model_text(side: *mut Side, size: *mut size_t) -> *cons
     side.text = lines.join("\n");
     unsafe { *size = side.text.len() };
     side.text.as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::{null, null_mut};
+
+    #[test]
+    fn ffi_handles_zero_null_oversized_and_bad_index() {
+        let side = model_new(0, 0, 4096, 0, 2);
+        let mut actual = 99;
+        let mut byte = 0u8;
+        let mut size = 99;
+        unsafe {
+            assert_eq!(model_bulk(side, 2, null_mut(), 0, &mut actual, 1000), -libc::EPROTO);
+            assert_eq!(actual, 0);
+            assert_eq!(model_bulk(side, 0x81, null_mut(), 0, &mut actual, 1000), -libc::EPROTO);
+            assert_eq!(model_bulk(side, 2, &mut byte, usize::MAX, &mut actual, 1000), -libc::EINVAL);
+            assert_eq!(actual, 0);
+            assert_eq!(model_device_write(side, 0x20_0000, null(), 0), 0);
+            assert_eq!(model_device_write(side, 0x20_0000, &byte, usize::MAX), 1);
+            assert_eq!(model_device_write(side, u64::MAX, &byte, 1), 1);
+            assert!(model_memory(side, 4, 99, &mut size).is_null());
+            assert_eq!(size, 0);
+            assert!(model_memory(side, 5, -1, &mut size).is_null());
+            assert!(model_memory(side, 99, 0, &mut size).is_null());
+            model_free(side);
+        }
+    }
 }
