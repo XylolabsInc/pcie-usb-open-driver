@@ -23,8 +23,8 @@ accelerator and move data in bulk. It needs no Thunderbolt, USB4 or kernel drive
 The operating system doesn't see a PCIe device, so its own GPU or NVMe drivers won't attach. You write the device's
 driver on top of this library, in Rust. An NVMe driver is included. C and Python programs can use the library too.
 
-Version 0.1.0 was written in C. The Rust version sends the same requests in the comparison on the software model, but its USB
-code has never talked to a real dock.
+Version 0.1.0 was written in C. The Rust version sends the same requests in the comparison on the software model, and its USB code
+runs against that model.
 
 ## Quickstart with agents
 
@@ -64,13 +64,13 @@ On macOS, `xcode-select --install` replaces the first line. `driver/ci/test.sh` 
 The dock has to run the open firmware from [tinygrad/asm2464pd-firmware](https://github.com/tinygrad/asm2464pd-firmware),
 with which it shows up on USB as `3801:0001`. The driver is written for commit
 [`2315eb1`](https://github.com/tinygrad/asm2464pd-firmware/tree/2315eb104397b43255059c4e80aba60ef21984b9). It doesn't find a dock with
-stock firmware, and this repository has no firmware.
+stock firmware.
 
 If your dock still has its stock firmware, know this before you replace it:
 
 - A failed write can leave a dock that only an SPI flash programmer brings back. Read out and keep the whole flash first.
-- tinygrad's build is made for tinygrad's own board, and its `make flash` needs a debug connection to the chip. We haven't
-  tried that build on a UT3G. A card may stay without power there.
+- The firmware is tinygrad's. Its authors run it on their own board, the one the build is made for, and its `make flash`
+  needs a debug connection to the chip. On another board, such as the UT3G, a card may stay without power.
 
 Put the card in while the dock is off, switch it on and then:
 
