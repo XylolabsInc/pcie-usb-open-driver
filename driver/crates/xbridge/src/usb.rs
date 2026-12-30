@@ -129,7 +129,7 @@ struct Pipes {
     // In this order: the endpoints go before the interface.
     bulk_in: Endpoint<Bulk, In>,
     bulk_out: Endpoint<Bulk, Out>,
-    _interface: Interface,
+    interface: Interface,
 }
 
 struct Usb {
@@ -152,10 +152,14 @@ impl Usb {
             self.device.set_configuration(1).wait().map_err(usb_error)?;
         }
         let interface = self.device.claim_interface(0).wait().map_err(usb_error)?;
+        self.open_pipes(interface)
+    }
+
+    fn open_pipes(&mut self, interface: Interface) -> Result<()> {
         self.pipes = Some(Pipes {
             bulk_in: interface.endpoint(BULK_IN).map_err(usb_error)?,
             bulk_out: interface.endpoint(BULK_OUT).map_err(usb_error)?,
-            _interface: interface,
+            interface,
         });
         Ok(())
     }
@@ -284,6 +288,14 @@ impl Transport for Usb {
             pipes.bulk_in.cancel_all();
             self.spare_in = finish(&mut pipes.bulk_in, Duration::ZERO).ok().map(|done| done.buffer);
         }
+    }
+
+    fn set_interface(&mut self) -> Result<()> {
+        // nusb refuses it while an endpoint is open.
+        let Pipes { bulk_in, bulk_out, interface } = self.pipes.take().ok_or(Error::NotConfigured)?;
+        drop((bulk_in, bulk_out));
+        interface.set_alt_setting(0).wait().map_err(usb_error)?;
+        self.open_pipes(interface)
     }
 }
 

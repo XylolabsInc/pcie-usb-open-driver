@@ -156,7 +156,7 @@ impl Bridge {
     fn dma_to_host(&mut self, config: &DmaConfig, device: u64, data: &mut [u8]) -> Result<()> {
         let mut padded = Vec::new();
         let mut address = device;
-        for (part, slot) in data.chunks_mut(PAYLOAD).zip([0, HALF].into_iter().cycle()) {
+        for part in data.chunks_mut(PAYLOAD) {
             let wire = part.len().next_multiple_of(SECTOR);
             // Data, then trigger; the third descriptor has the other cycle bit and ends the list. No interrupts.
             let mut trigger = [0; 16];
@@ -168,11 +168,12 @@ impl Bridge {
                 }
             };
             let mut list = [0; LIST as usize];
-            descriptor(&mut list[..24], part.len() as u32, address, SRAM_BASE + slot as u64);
+            descriptor(&mut list[..24], part.len() as u32, address, SRAM_BASE);
             descriptor(&mut list[24..48], trigger_size, config.scratch_device, trigger_target);
             self.write(config.lists_bar + (config.scratch_device - config.lists_device), &trigger)?;
             self.write(config.lists_bar, &list)?;
-            self.arm(true, slot, wire)?;
+            // Always at the start of the buffer, see `Bridge::sram_read_start`.
+            self.arm(true, 0, wire)?;
             let limit = self.timeout();
             let ticket = self.io.submit_in(BULK_IN, wire, limit)?;
             // The USB read has to wait before the device starts.

@@ -152,4 +152,9 @@ impl Transport for Model {
     fn cancel_in(&mut self, ticket: Ticket) {
         self.lock().cancel(ticket.0);
     }
+
+    fn set_interface(&mut self) -> Result<()> {
+        self.lock().set_interface();
+        Ok(())
+    }
 }

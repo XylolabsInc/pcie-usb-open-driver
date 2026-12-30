@@ -5,7 +5,7 @@ use crate::{DRAM, LISTS, Options};
 use std::any::Any;
 use std::collections::BTreeMap;
 use xbridge::{
-    CQ_BASE, CQ_XDATA, Error, LINK_UP, LTSSM, Result, SRAM_BASE, SRAM_XDATA, SYS_BASE, SYS_XDATA, Setup, Trigger,
+    CQ_BASE, CQ_XDATA, Error, HALF, LINK_UP, LTSSM, Result, SRAM_BASE, SRAM_XDATA, SYS_BASE, SYS_XDATA, Setup, Trigger,
 };
 
 const PAGE: usize = 4096;
@@ -13,6 +13,8 @@ const PAGE: usize = 4096;
 const EDMA: usize = 2;
 /// Register of the bulk endpoint to the host.
 const ENDPOINT_IN: u16 = 0x9094;
+/// Not 0 while a transfer between USB and the buffer is active.
+const ACTIVE: usize = 0xc450;
 
 /// Why a request of the host, or a packet of the device, came to nothing.
 pub(crate) enum Refusal {
@@ -236,6 +238,8 @@ pub struct Dock {
     stream: Option<Stream>,
     /// A packet for the host that nobody fetched.
     leftover: Vec<u8>,
+    /// Packets of the bulk endpoint to the host, as the dock and the host count them.
+    counts: [usize; 2],
     armed: Option<Armed>,
     completion: [u8; 8],
     jobs: Vec<Job>,
@@ -412,6 +416,7 @@ impl Dock {
             probing: [false; 6],
             stream: None,
             leftover: Vec::new(),
+            counts: [0; 2],
             armed: None,
             completion: [0; 8],
             jobs: Vec::new(),
@@ -616,7 +621,8 @@ impl Dock {
                     };
                     require(valid, "trigger does not match selected rule")?;
                     require(armed.written > 0, "trigger before payload")?;
-                    armed.trigger = true;
+                    // A real dock did not end a read at the second half.
+                    armed.trigger = armed.offset < HALF;
                     self.log.push(Event::Trigger(self.options.trigger));
                 }
                 Area::Sys => require(false, "bridge signal write collides with armed IN")?,
@@ -781,6 +787,9 @@ impl Dock {
                 require(first + n <= 0x1_0000, "XDATA read overflow")?;
                 for (address, byte) in (first..).zip(&mut data[..n]) {
                     *byte = *self.processor_memory(bank, address);
+                    if (bank, address) == (0, ACTIVE) && self.armed.is_some() {
+                        *byte = 1;
+                    }
                 }
                 Ok(n)
             }
@@ -804,7 +813,7 @@ impl Dock {
                 require(data.is_empty() && bank < 2, "invalid E5 data stage")?;
                 *self.processor_memory(bank, value.into()) = index as u8;
                 if (bank, value) == (0, ENDPOINT_IN) && index & 1 != 0 {
-                    self.leftover.clear();
+                    self.counts[0] = 0;
                 }
             }
             // F0 sends a packet or arms a stream.
@@ -938,6 +947,12 @@ impl Dock {
             return Err(Error::Protocol);
         }
         self.bulk(endpoint, data.len(), |dock| {
+            // The numbers in the packets start again after 32, or after 2 on USB 2. The host drops a packet with a wrong one.
+            let (packet, numbers) = if dock.options.usb2 { (512, 2) } else { (1024, 32) };
+            if endpoint == 0x81 && dock.counts[0] % numbers != dock.counts[1] % numbers {
+                return Err(Refusal::Failure(Error::Timeout));
+            }
+            let packets = data.len().div_ceil(packet);
             if endpoint == 0x81
                 && let Some(stream) = dock.stream.filter(|stream| !stream.write)
             {
@@ -959,6 +974,7 @@ impl Dock {
             } else {
                 require(false, "unarmed bulk endpoint")?;
             }
+            dock.counts = dock.counts.map(|count| count + packets);
             Ok(())
         })
     }
@@ -970,8 +986,19 @@ impl Dock {
             let size = packet.min(stream.size - packet);
             if let Ok(data) = self.read_memory(stream.address + packet as u64, size) {
                 self.leftover = data;
+                self.counts = self.counts.map(|count| count + 1);
             }
         }
+    }
+
+    /// The host selects the interface again. Both sides count from 0, and a packet that nobody fetched is gone.
+    pub fn set_interface(&mut self) {
+        if self.armed.is_some() || !self.pending.is_empty() {
+            self.errors.push("SET_INTERFACE during a bulk transfer".into());
+        }
+        self.leftover.clear();
+        self.stream = None;
+        self.counts = [0; 2];
     }
 
     /// Accept a bulk read that waits for the device.

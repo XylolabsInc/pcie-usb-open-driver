@@ -37,7 +37,7 @@ pub use identify::{Identity, Namespace};
 use command::Command;
 use queue::{Place, Queue};
 use std::time::{Duration, Instant};
-use xbridge::{CQ_BASE, CQ_XDATA, Device, DeviceId, Driver, SLOT, SRAM_BASE, SRAM_XDATA, SYS_BASE, SYS_XDATA};
+use xbridge::{CQ_BASE, CQ_XDATA, Device, DeviceId, Driver, HALF, SLOT, SRAM_BASE, SRAM_XDATA, SYS_BASE, SYS_XDATA};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -56,11 +56,12 @@ const PAGE: usize = 4096;
 /// Entries of the I/O submission queue.
 const COMMAND_ENTRIES: u32 = 8;
 
-// The buffer of the dock. Its first page is the one that the host can also read with control requests.
+// The buffer of the dock. The first half is for data, because a bulk read ends only there. Its first page is the one that
+// the host can also read with control requests.
 const ANSWER: usize = 0;
-const ADMIN: usize = SLOT;
-const COMMANDS: usize = 2 * SLOT;
-const PAGES: usize = 3 * SLOT;
+const ADMIN: usize = HALF;
+const COMMANDS: usize = HALF + SLOT;
+const PAGES: usize = HALF + 2 * SLOT;
 
 /// An NVMe controller that is up and has told who it is.
 #[derive(Debug)]
@@ -205,9 +206,9 @@ impl<'d> Nvme<'d> {
         if self.transfers.is_none() {
             let queue = Queue::new(1, COMMAND_ENTRIES, Place { commands: COMMANDS, completions: CQ_XDATA });
             queue.clear(self.device)?;
-            // Every page of the upper half, where the data is. A command points to the part it needs.
+            // Every page of the first half, where the data is. A command points to the part it needs.
             let mut pages = Vec::with_capacity(SLOT);
-            for page in 0..xbridge::HALF / PAGE {
+            for page in 0..HALF / PAGE {
                 pages.extend((disk::DATA_BASE + (page * PAGE) as u64).to_le_bytes());
             }
             self.device.bridge().sram_write(PAGES, &pages)?;

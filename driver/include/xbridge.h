@@ -84,6 +84,7 @@ int xb_sram_write(xb *, unsigned offset, const void *, size_t);
  * xb_mem_write is only for the registers that start the device.  A cookie is good for one finish, a second one gets
  * -EINVAL.
  * After a failed bulk transfer the session returns -EIO for every other one. */
+/* Reads go through the first half of the buffer only: offset + size is at most XB_HALF. */
 int xb_sram_read_start(xb *, unsigned offset, void *, size_t, void **cookie);
 int xb_sram_read_finish(xb *, void *cookie, size_t);
 /* Wait until the word at XB_SYS_BASE + 0x800, which the device writes, is expected. */

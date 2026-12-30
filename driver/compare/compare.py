@@ -252,6 +252,13 @@ def place(r):
     return base+at+r.choice((0,)*8+(1, 2, 3, -4))
 
 
+def copy(r):
+    """A copy with the eDMA. Version 0.1.0 reads every second part through the second half, which this one never does."""
+    to_host = r.randrange(2)
+    sizes = (0, 1, 4, 511, 512, 513, 16384, 261631, 261632)+(() if to_host else (261633, 0x40000, 0x90001))
+    return ("dma", to_host, DRAM+r.randrange(4096), data(r, r.choice(sizes)))
+
+
 def steps(r, bus, nvme):
     """A random program for the library."""
     def config(trigger=None):
@@ -282,7 +289,7 @@ def steps(r, bus, nvme):
            lambda: ("write", place(r), data(r, r.choice(SIZES))),
            lambda: ("write", place(r), data(r, r.choice((4, 64, 4096, 0x40000, 0x40004, 0x80000)))),
            lambda: ("swrite", r.choice((0, 0x4000, 0x40000, 0x7c000, 0x80000, 1, 0x200)), data(r, r.choice((0, 511, 512, 1024, 0x4000, 0x4200, 0x40000, 0x40200)))),
-           lambda: ("start", r.choice((0, 0x4000, 0x40000, 0x7c000, 0x80000, 1)), r.choice((512, 512, 1024, 0x40000, 0, 100, 0x40200))),
+           lambda: ("start", *r.choice(((0, 512), (0, 512), (0, 1024), (0x4000, 512), (0x4000, 1024), (0, 0x40000), (0, 0), (0, 100), (0, 0x40200), (0x80000, 512), (1, 512)))),
            lambda: ("device", r.choice((0x200000, 0x204000, 0x240000, 0x820800)), data(r, r.choice((4, 512, 1024)))),
            lambda: ("device", r.choice((0x82200c, 0x82200c, 0x822000)), r.choice((bytes(4), bytes(4), bytes(14)+b"\1\0", b"abcd"))),
            lambda: ("finish",), lambda: ("finish",),
@@ -295,7 +302,7 @@ def steps(r, bus, nvme):
            lambda: ("fault", r.choice(("short_next", "short_bulk_next", "short_in_next", "timeout_next")), 1) if not r.randrange(5) else ("speed",),
            lambda: ("fault", "starting", r.randrange(3))]
     dma = [lambda: config(), lambda: config(phase), lambda: ("pcie_master", bus, 1),
-           lambda: ("dma", r.randrange(2), DRAM+r.randrange(4096), data(r, r.choice((0, 1, 4, 511, 512, 513, 16384, 261631, 261632, 261633, 0x40000, 0x90001)))),
+           lambda: copy(r),
            lambda: ("dma", r.choice((0, 1, 2)), r.choice((LISTS+0x3ff000, LISTS+0x3fefff, 0, (1 << 64)-1, DRAM+(8 << 20)-3)), data(r, r.choice((1, 4, 512)))),
            lambda: ("fault", r.choice(("abort_dma", "link_down", "fail_doorbell")), r.randrange(2)) if not r.randrange(5) else ("speed",)]
     phase = int(isinstance(nvme, tuple) and nvme[1])
@@ -447,6 +454,16 @@ def expand(r, step, bus, nvme):
     return [step]
 
 
+def changed(step):
+    """Requests that the model of version 0.1.0 answers in another way than a real dock: a bulk read at the second half, the
+    register of the packet count, and the one that shows an active transfer."""
+    if step[0] != "control":
+        return False
+    _, kind, request, value, index, buffer = step
+    return (request == 0xf2 and value & 0x8000 and index & 0xff >= 16) or (request == 0xe5 and value == 0x9094) \
+        or (request == 0xe4 and value <= 0xc450 < value+len(buffer))
+
+
 def models():
     count = 0
     for run in range(args.runs):
@@ -459,7 +476,7 @@ def models():
         for number in range(args.steps*3):
             step = program.pop(0) if program else requests(r, sides[0].m, bus, nvme)
             program = expand(r, step, bus, nvme)+program if step[0] in ("bars", "identify", "copy") else program
-            if step[0] in ("bars", "identify", "copy"):
+            if step[0] in ("bars", "identify", "copy") or changed(step):
                 continue
             count += 1
             answers, ticket = [], tickets.pop(0) if step[0] in ("finish", "cancel") and tickets else None

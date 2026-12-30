@@ -304,19 +304,29 @@ fn too_many_bridges_and_errors() {
     assert_eq!(connect(&model).pcie_find(), Err(Error::Timeout));
 }
 
+/// A program that is killed after the first packet of a read of 4 KiB from the start of DRAM.
+fn killed_program(model: &Model) {
+    let mut request = [0; 12];
+    request[..8].copy_from_slice(&DRAM.to_le_bytes());
+    request[8..].copy_from_slice(&1024u32.to_le_bytes());
+    let setup = Setup { kind: 0x40, request: 0xf0, value: 0x0f20, index: 2 };
+    model.lock().control_out(setup, &request).unwrap();
+    model.lock().break_off();
+}
+
+fn numbered(usb2: bool) -> (Model, Vec<u8>) {
+    let data: Vec<u8> = (0..65536u32).flat_map(|i| i.to_le_bytes()).collect();
+    let model = Model::with_options(Options { usb2, ..Options::default() });
+    model.lock().dram[..data.len()].copy_from_slice(&data);
+    (model, data)
+}
+
 #[test]
 fn a_read_that_nobody_finished_does_not_shift_the_next_one() {
-    let data: Vec<u8> = (0..4096u32).flat_map(|i| i.to_le_bytes()).collect();
     for usb2 in [false, true] {
         for clean in [false, true] {
-            let model = Model::with_options(Options { usb2, ..Options::default() });
-            model.lock().dram[..data.len()].copy_from_slice(&data);
-            let mut request = [0; 12];
-            request[..8].copy_from_slice(&DRAM.to_le_bytes());
-            request[8..].copy_from_slice(&1024u32.to_le_bytes());
-            let setup = Setup { kind: 0x40, request: 0xf0, value: 0x0f20, index: 2 };
-            model.lock().control_out(setup, &request).unwrap();
-            model.lock().break_off();
+            let (model, data) = numbered(usb2);
+            killed_program(&model);
             let mut bridge = Bridge::with_transport(model.clone(), usb2);
             if clean {
                 bridge.take_over().unwrap();
@@ -327,6 +337,43 @@ fn a_read_that_nobody_finished_does_not_shift_the_next_one() {
             assert!(model.lock().errors.is_empty());
         }
     }
+}
+
+#[test]
+fn the_first_read_after_an_opening_ends_whatever_came_before() {
+    for usb2 in [false, true] {
+        for packets in [0, 1, 2, 16, 31, 32, 33] {
+            let (model, data) = numbered(usb2);
+            let mut out = vec![0; packets * 1024];
+            let mut bridge = Bridge::with_transport(model.clone(), usb2);
+            bridge.read(DRAM, &mut out[..]).unwrap();
+            let mut bridge = Bridge::with_transport(model.clone(), usb2);
+            bridge.take_over().unwrap();
+            let mut out = [0; 1024];
+            bridge.read(DRAM + 4096, &mut out).unwrap();
+            assert_eq!(out, data[4096..5120]);
+        }
+    }
+    // If only the dock counts from 0 again, the host waits for a packet with another number.
+    let (model, _) = numbered(false);
+    let mut bridge = connect(&model);
+    bridge.read(DRAM, &mut [0; 1024]).unwrap();
+    bridge.xdata_write(0, 0x9094, &[1]).unwrap();
+    assert_eq!(bridge.read(DRAM, &mut [0; 1024]), Err(Error::Timeout));
+}
+
+#[test]
+fn old_data_becomes_an_error() {
+    let (model, _) = numbered(false);
+    let mut bridge = connect(&model);
+    bridge.check_reads(DRAM + 0x1_0000).unwrap();
+    bridge.check_reads(DRAM + 0x1_0000).unwrap();
+    bridge.read(DRAM, &mut [0; 4]).unwrap();
+    // This session does not clear what the killed program has left.
+    killed_program(&model);
+    let mut bridge = connect(&model);
+    assert_eq!(bridge.check_reads(DRAM + 0x1_0000), Err(Error::Protocol));
+    assert_eq!(bridge.read(DRAM, &mut [0; 4]), Err(Error::Stopped));
 }
 
 #[test]

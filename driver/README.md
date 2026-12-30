@@ -104,6 +104,8 @@ From device to host:
 2. The device writes the data into the buffer and then a zero word to `0x82200C`. That word sends the data on its way.
 3. The host collects them with `sram_read_finish`.
 
+Reads go through the first half of the buffer only, at offset 0. On a real dock, a read at the second half did not end.
+
 Until then, other bulk transfers and `read` return `Error::Busy`. Single packets and `write` go on
 working, for the registers that start the device. Don't call `write` once the device can end the read: whether the dock keeps
 the two apart is not known.
@@ -115,12 +117,12 @@ do all of it.
 Without a DMA engine that can write the last word, `xdata_read` at `0xF000` still reads the first 4 KiB of the buffer,
 slowly. The NVMe driver does this with the answers to identify.
 
-A bulk transfer that failed, or a program that was killed in the middle of one, can leave the transfer armed in the dock.
-Switch the dock off and on before you go on, also if a new session opens without an error. If the dock still reports an
-armed transfer, opening it fails with `Error::Io`.
+If a program is killed while a bulk read is armed, opening the dock fails with `Error::Io` until you switch the dock off and on.
+Do that after a failed bulk transfer too, even if a new session opens without an error.
 
-A stream that a killed program left behind is ended when the dock is opened. Its last packet is dropped too, which v0.1.0
-didn't do: the next read then started with that packet.
+A stream that a killed program left behind is ended when the dock is opened, and its last packet is dropped. To make sure
+that no old data is left, a driver can call `check_reads` when it starts. It writes a random value to 1 KiB of device
+memory, reads it back and returns an error if anything else comes.
 
 After a failed bulk transfer or stream, the library refuses more of both in that session with
 `Error::Stopped`. Switch the dock off and on, then open it again.

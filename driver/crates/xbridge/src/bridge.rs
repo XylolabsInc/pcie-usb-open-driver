@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 use crate::clock::{now, pause};
 use crate::{DmaConfig, Error, LINK_UP, LTSSM, Result, Setup, Transport};
+use std::hash::{BuildHasher, RandomState};
 use std::time::Duration;
 
 pub(crate) const BULK_OUT: u8 = 0x02;
@@ -10,8 +11,6 @@ const TO_HOST: u8 = 0xc0;
 const TO_DOCK: u8 = 0x40;
 /// Not 0 while a transfer between USB and the buffer is active.
 pub(crate) const ACTIVE: u16 = 0xc450;
-/// Bulk endpoint to the host; a 1 drops the packet that waits there.
-const ENDPOINT_IN: u16 = 0x9094;
 /// Most bytes of one bulk transfer of a stream.
 const STREAM: usize = 0x4_0000;
 
@@ -284,7 +283,7 @@ impl Bridge {
 
     /// Clear what a program that ended in the middle of a stream has left in the dock: the stream itself, and a packet
     /// for the host that would come first in the next read. [`open`](Self::open) does it, a session on a transport of
-    /// your own does not.
+    /// your own does not. The transport needs [`Transport::set_interface`] for it.
     ///
     /// Fails with [`Error::Io`] and clears nothing if a transfer between USB and the buffer is still active. Only
     /// switching the dock off and on ends that one. After any error the session takes no more transfers.
@@ -302,8 +301,26 @@ impl Bridge {
             return Err(Error::Io);
         }
         self.cancel_stream()?;
-        // SET_INTERFACE would clear the endpoint too, but it can reset the PCIe bridge.
-        self.xdata_write(0, ENDPOINT_IN, &[1])
+        // SET_INTERFACE resets the PCIe bridge too if a transfer is active.
+        self.xdata_read(0, ACTIVE, &mut active)?;
+        if active[0] != 0 {
+            return Err(Error::Io);
+        }
+        // Both sides count the packets of an endpoint. Setting only the dock's count back makes the next read hang, and an
+        // old packet would stay.
+        self.io.set_interface()
+    }
+
+    /// Write a new random value to 1 KiB of device memory at `address` and read it back. If anything else comes, such as a
+    /// packet from an earlier read, the result is [`Error::Protocol`] and the session takes no more transfers. A driver
+    /// calls it once when it starts, with an address that answers and whose content nobody needs.
+    pub fn check_reads(&mut self, address: u64) -> Result<()> {
+        let random = RandomState::new();
+        let value: Vec<u8> = (0..128u32).flat_map(|i| random.hash_one(i).to_le_bytes()).collect();
+        self.write(address, &value)?;
+        let mut back = [0; 1024];
+        self.read(address, &mut back)?;
+        if back == *value { Ok(()) } else { Err(self.stop(Error::Protocol)) }
     }
 
     /// Take no more streams and bulk transfers in this session. For a driver whose device may still read or write the

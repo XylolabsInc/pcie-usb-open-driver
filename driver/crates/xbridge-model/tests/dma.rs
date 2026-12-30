@@ -3,7 +3,7 @@
 //! DesignWare eDMA copies, bulk buffer transfers, and fence waits against the software model.
 use std::time::{Duration, Instant};
 use xbridge::{
-    Bridge, CQ_BASE, Device, DmaConfig, Error, HALF, SECTOR, SRAM_BASE, SRAM_SIZE, SYS_BASE, SYS_XDATA, Trigger,
+    Bridge, CQ_BASE, Device, DmaConfig, Error, HALF, SECTOR, SRAM_BASE, SRAM_SIZE, SYS_BASE, SYS_XDATA, Setup, Trigger,
 };
 use xbridge_model::{DRAM, Event, LISTS, Model, Options};
 
@@ -240,17 +240,45 @@ fn abort_link_down_and_cancel_after_submit() {
 }
 
 #[test]
-fn bulk_read_in_two_halves_and_after_a_failure() {
+fn no_bulk_read_through_the_second_half() {
+    let (model, mut device, _) = setup(4);
+    let n = model.lock().log.len();
+    for (offset, size) in [(HALF, 512), (HALF - SECTOR * 32, SECTOR * 33), (SRAM_SIZE - 0x4000, 512)] {
+        assert_eq!(device.bridge().sram_read_start(offset, size).unwrap_err(), Error::InvalidArgument);
+    }
+    assert_eq!(model.lock().log.len(), n);
+    // The dock itself takes such a read, but the word of the device doesn't end it.
+    let mut dock = model.lock();
+    let setup = Setup { kind: 0x40, request: 0xf2, value: 0x8001, index: 0x0110 };
+    dock.control_out(setup, &[]).unwrap();
+    dock.device_write(SRAM_BASE + HALF as u64, &[1; 512]).unwrap();
+    dock.device_write(CQ_BASE + 12, &[0; 4]).unwrap();
+    assert_eq!(dock.bulk_in(0x81, &mut [0; 512]), Err(Error::Timeout));
+}
+
+#[test]
+fn a_dock_with_a_bulk_read_from_a_killed_program_is_refused() {
+    let (model, mut device, _) = setup(4);
+    let _read = device.bridge().sram_read_start(0, 512).unwrap();
+    // The program is gone, and the system has taken its transfer back.
+    let mut next = Bridge::with_transport(model.clone(), false);
+    assert_eq!(next.take_over(), Err(Error::Io));
+    assert_eq!(next.sram_write(0, &[0; 512]), Err(Error::Stopped));
+    assert!(model.lock().errors.is_empty());
+}
+
+#[test]
+fn bulk_read_and_after_a_failure() {
     let payload = pattern(512);
     for bus in BUSES {
         let (model, mut device, _) = setup(bus);
         for offset in [1, SRAM_SIZE] {
             assert_eq!(device.bridge().sram_read_start(offset, 512).unwrap_err(), Error::InvalidArgument);
         }
-        let read = device.bridge().sram_read_start(HALF, 512).unwrap();
+        let read = device.bridge().sram_read_start(0, 512).unwrap();
         {
             let mut dock = model.lock();
-            dock.device_write(SRAM_BASE + HALF as u64, &payload).unwrap();
+            dock.device_write(SRAM_BASE, &payload).unwrap();
             dock.device_write(CQ_BASE + 12, &[0; 4]).unwrap();
         }
         let mut out = [0; 512];

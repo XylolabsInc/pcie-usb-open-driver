@@ -3,8 +3,8 @@
 use crate::{Command, Error, Namespace, Nvme, PAGE, PAGES, Queue, Result};
 use xbridge::{HALF, SRAM_BASE};
 
-/// The data goes through the upper half of the buffer.
-const DATA: usize = HALF;
+/// The data goes through the first half of the buffer.
+const DATA: usize = 0;
 pub(crate) const DATA_BASE: u64 = SRAM_BASE + DATA as u64;
 /// Most commands for one filling of the half. More would not fit into the submission queue.
 const ROUND: usize = 4;

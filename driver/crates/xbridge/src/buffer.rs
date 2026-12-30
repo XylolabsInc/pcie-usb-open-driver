@@ -49,6 +49,10 @@ impl Bridge {
     /// Arm a bulk read of `size` bytes. The device then writes the data into the buffer and a zero word to
     /// [`CQ_BASE`](crate::CQ_BASE) + 12, which sends the data to the host.
     ///
+    /// The data goes through the first half of the buffer, so `offset + size` is at most [`HALF`]. On a real dock a read
+    /// at [`HALF`] did not end when the device wrote the word, and the dock had to be switched off and on. Offset 0 is the
+    /// one that was tried. Writes work in both halves.
+    ///
     /// Until the read is finished or canceled, every other bulk transfer and every stream from the device ends in
     /// [`Error::Busy`], and nothing is sent. [`write`](Self::write) still works, for the registers that start the device.
     /// Don't use it once the device can end the read: whether the dock keeps the two apart is not known.
@@ -58,6 +62,9 @@ impl Bridge {
         }
         self.check_transfers()?;
         check_part(offset, size)?;
+        if offset + size > HALF {
+            return Err(Error::InvalidArgument);
+        }
         let limit = self.timeout();
         self.arm(true, offset, size)
             .and_then(|()| self.io.submit_in(BULK_IN, size, limit))

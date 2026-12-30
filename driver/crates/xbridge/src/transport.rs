@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
-use crate::Result;
+use crate::{Error, Result};
 use std::time::Duration;
 
 /// The fixed fields of a USB control request.
@@ -41,4 +41,10 @@ pub trait Transport: Send {
     /// Cancel the transfer. Returns when it is over, or after a few seconds if the system does not end it. The session
     /// starts no other bulk transfer after it.
     fn cancel_in(&mut self, ticket: Ticket);
+
+    /// Select alternate setting 0 of the interface again, with a standard request that sets the bulk endpoints back in the
+    /// dock and in the system. No transfer waits. Only [`Bridge::take_over`](crate::Bridge::take_over) needs it.
+    fn set_interface(&mut self) -> Result<()> {
+        Err(Error::NotSupported)
+    }
 }
