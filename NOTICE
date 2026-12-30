@@ -2,7 +2,7 @@ Copyright (c) 2026 Jiyong Youn (hletrd), Xylolabs Inc.
 
 pcie-usb-open-driver is licensed under GPL-2.0-only, see LICENSE.
 
-It works with the following software, none of which is in this repository:
+It works with or was written from the following, none of which is included:
 
 * tinygrad/asm2464pd-firmware, https://github.com/tinygrad/asm2464pd-firmware, commit
   2315eb104397b43255059c4e80aba60ef21984b9. It has no license. The interface between this driver and that firmware was read in
@@ -16,6 +16,14 @@ It works with the following software, none of which is in this repository:
   - the registers 0xB450 (state of the link) and 0xC450 (bulk transfer active), which the driver only reads, and 0x9094
     (packet count of the bulk endpoint to the host), which only the software model has
   - what the firmware does with SET_INTERFACE
+  The firmware in firmware/ut3g is compiled around that source, which build.py downloads. Most of the knowledge of the
+  chip's registers comes from tinygrad's work. Read there:
+  - names of functions and registers, the flags of the compiler and the header of a flash image
+  - registers and values for slot power, PCIe reset, link training and the flash controller, and their order
+  - the commands 0xE1, 0xE3, 0xE4, 0xE5 and 0xE8 of the stock firmware
+  Ours are the request 0xF6, value 2 of 0xF3, the status block at 0x5E00, the rescue and the programs around them.
+* The stock firmware of the ADT-Link UT3G, by ASMedia and ADT-Link. Learned from it: the registers 0xC657 and 0xC65C for the
+  slot's power, the order of its restart, and the restart command 0xE8 with the value 0x50.
 * tinygrad, https://github.com/tinygrad/tinygrad, MIT, Copyright (c) 2024, the tiny corp. Reference for bus numbers,
   bridge windows and the use of the dock's buffer.
 * Linux drivers/dma/dw-edma, GPL-2.0. Reference for the registers of the DesignWare eDMA and the order in which they are set.

@@ -17,7 +17,7 @@ Start it in an empty folder.
 - Follow the steps as far as the NVMe example and stop there. They need no root and no dock.
 - Show the user the real output and say whether it matches.
 - Ask before you use `sudo` or open a real dock with `-d BUS:ADDRESS`.
-- Never write a dock's firmware yourself. Point the user to [With a dock](../README.md#with-a-dock).
+- Never write a dock's firmware yourself. Point the user to its [guide](../firmware/ut3g/README.md).
 
 ## Steps
 
@@ -60,5 +60,5 @@ namespaces 1
 | --- | --- |
 | `no dock with the open firmware` | check the cable and that `lsusb` shows `3801:0001`; a dock with stock firmware isn't found |
 | `permission denied` | add the [udev rule](../driver/README.md#access-without-root) |
-| `no link` | switch the dock off, put the card in, switch it on |
+| `no link` | switch the dock off, put the card in, switch it on; on a UT3G run `xbctl up` |
 | `input/output error` when a dock is opened | a bulk transfer is still armed: ask the user to switch the dock off and on |

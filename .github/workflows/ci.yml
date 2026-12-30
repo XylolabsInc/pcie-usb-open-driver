@@ -27,3 +27,19 @@ jobs:
       - run: BUILD=/tmp/xbridge/nousb WITH_USB=0 driver/ci/test.sh
       - name: Compare with version 0.1.0
         run: driver/compare/compare.sh
+  # tinygrad's source is downloaded for the build and thrown away with the runner. No image is uploaded.
+  firmware:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 30
+    env:
+      UT3G_UPSTREAM: /tmp/fw/upstream
+      UT3G_STOCK: /tmp/stock.bin
+      UT3G_IMAGE: /tmp/fw/ut3g.bin
+    steps:
+      - uses: actions/checkout@v7
+      - run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3 sdcc
+      - run: python3 firmware/ut3g/sim/synthetic.py /tmp/stock.bin
+      - run: python3 firmware/ut3g/build.py --out /tmp/fw --stock /tmp/stock.bin
+      - run: python3 firmware/ut3g/tests/test_ut3g.py
+      - run: python3 firmware/ut3g/sim/sim_fork.py

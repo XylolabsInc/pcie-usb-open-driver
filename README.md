@@ -61,16 +61,14 @@ On macOS, `xcode-select --install` replaces the first line. `driver/ci/test.sh` 
 
 ## With a dock
 
-The dock has to run the open firmware from [tinygrad/asm2464pd-firmware](https://github.com/tinygrad/asm2464pd-firmware),
-with which it shows up on USB as `3801:0001`. The driver is written for commit
-[`2315eb1`](https://github.com/tinygrad/asm2464pd-firmware/tree/2315eb104397b43255059c4e80aba60ef21984b9). It doesn't find a dock with
-stock firmware.
+The dock has to run open firmware, with which it shows up on USB as `3801:0001`. The driver doesn't find a dock with stock
+firmware.
 
-If your dock still has its stock firmware, know this before you replace it:
+For the ADT-Link UT3G, [firmware/ut3g](firmware/ut3g/README.md) builds that firmware, writes it over USB and brings the stock
+firmware back. A failed write needs an SPI flash programmer. Read the whole page before you start.
 
-- A failed write can leave a dock that only an SPI flash programmer brings back. Read out and keep the whole flash first.
-- The firmware is tinygrad's. Its authors run it on their own board, the one the build is made for, and its `make flash`
-  needs a debug connection to the chip. On another board, such as the UT3G, a card may stay without power.
+tinygrad's own board takes [tinygrad/asm2464pd-firmware](https://github.com/tinygrad/asm2464pd-firmware) as it is, at commit
+[`2315eb1`](https://github.com/tinygrad/asm2464pd-firmware/tree/2315eb104397b43255059c4e80aba60ef21984b9).
 
 Put the card in while the dock is off, switch it on and then:
 
@@ -78,6 +76,7 @@ Put the card in while the dock is off, switch it on and then:
 cargo build --release --bins --examples
 cd target/release
 ./xbctl list                                   # prints BUS:ADDRESS, for example 2:3
+./xbctl -d 2:3 up                              # UT3G only: lets the card out of reset
 ./xbctl -d 2:3 info                            # "ltssm": "78" means that the link to the card is up
 ./examples/config_space -d 2:3
 ./examples/bar -d 2:3 0 0x0 64                 # 64 bytes of BAR0
@@ -97,9 +96,12 @@ On Linux, use `sudo` or add the [udev rule](driver/README.md#access-without-root
 | Interrupts | none: MSI and INTx don't reach the host, so drivers have to poll |
 | Failed bulk transfer | the library refuses the next ones; switch the dock off and on, then open it again |
 | Device access to host memory | none: the device reaches the dock's buffer and nothing behind it |
-| Link | PCIe Gen3 x2, brought up by the firmware when the dock starts; `xbctl up` resets the card and does it again |
+| Link | PCIe Gen3 x2, brought up when the dock starts, or on a UT3G once per start with `xbctl up` |
 
 Version 0.1.0 was developed with an ADT-Link UT3G on a Linux PC.
+
+Our firmware is built around [tinygrad/asm2464pd-firmware](https://github.com/tinygrad/asm2464pd-firmware), and most of what we know
+about the chip's registers comes from tinygrad's work.
 
 [driver/README.md](driver/README.md) explains the API, how to write a driver and how to move data with your device.
 

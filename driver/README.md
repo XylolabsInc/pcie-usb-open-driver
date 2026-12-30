@@ -39,7 +39,8 @@ fn main() -> xbridge::Result<()> {
 ```
 
 `setup()` assigns new addresses. If another program has already set the device up, `map()` keeps them. The link has to
-be up first: `xbctl info` shows `"ltssm": "78"`. If it isn't, `xbctl up` resets the card and tries again.
+be up first: `xbctl info` shows `"ltssm": "78"`. If it isn't, `xbctl up` resets the card and tries again; a UT3G does that
+once per start of the dock.
 
 The examples go further. Each takes `-d BUS:ADDRESS` or `--emulator`.
 
